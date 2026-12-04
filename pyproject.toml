@@ -9,7 +9,7 @@ description = "Система учёта версий для CAD-проекто�
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
-dependencies = ["build123d>=0.9", "PyYAML>=6"]
+dependencies = ["build123d>=0.9", "PyYAML>=6", "segno>=1.5"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.2"]

@@ -80,8 +80,13 @@ def make_tools(root: Path) -> dict[str, Any]:
         """ИЗМЕНЯЕТ репозиторий: вносит замер интерфейса покупной (HM12.axis_height) и показывает устаревшие."""
         return _clip(ops.measure(proj(), ref, value))
 
+    def site_build(out: str = "site", build: bool = False) -> str:
+        """Собирает статический веб-просмотрщик ревизий (страницы, 3D, плашка «устарела»)."""
+        from .site import build_site
+        return _clip(build_site(proj(), Path(out), build=build))
+
     return {f.__name__: f for f in (parts_list, part_history, part_diff, stale_check, where_used,
-                                    bom, check, release, branch_create, measure)}
+                                    bom, check, release, branch_create, measure, site_build)}
 
 
 def serve(root: Path) -> None:

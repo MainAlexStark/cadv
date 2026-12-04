@@ -241,6 +241,14 @@ def cmd_merge(a, p):
         print("✓ после слияния всё собирается, проверка пройдена")
 
 
+def cmd_site(a, p):
+    from .site import build_site
+    res = build_site(p, Path(a.out), build=not a.no_build, models=not a.no_models)
+    if a.json:
+        return _print_json(res)
+    print(f"Сайт: {res['out']}/index.html — {res['pages']} страниц, деталей {res['parts']}, сборок {res['assemblies']}")
+
+
 def cmd_mcp(a, p):
     from .mcp_server import serve
     serve(p.root)
@@ -337,6 +345,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("merge", help="слить ветку с перенумерацией ревизий")
     s.add_argument("name")
     s.set_defaults(fn=cmd_merge)
+
+    s = sub.add_parser("site", help="статический веб-просмотрщик: ревизии, история, сборки, 3D")
+    s.add_argument("--out", default="site", help="папка сайта (по умолчанию site/)")
+    s.add_argument("--no-build", action="store_true", help="не пересобирать детали, статус по манифестам")
+    s.add_argument("--no-models", action="store_true", help="без 3D/SVG (быстро)")
+    s.set_defaults(fn=cmd_site)
 
     s = sub.add_parser("mcp", help="запустить MCP-сервер (stdio) для Claude")
     s.set_defaults(fn=cmd_mcp)

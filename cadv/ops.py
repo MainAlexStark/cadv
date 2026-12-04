@@ -248,8 +248,19 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
             plane, _ = laser_profile(res.shape)
             cfg["face"] = _dir_name(plane.z_dir)
         asm_keys, neighbours = assembly_neighbours(project, part.id) if use_assemblies else ([], [])
+        from .site import qr_target
+        qr_url = qr_target(project, part.id, rev) if part.tech in ("laser", "print") and cfg.get("qr", True) else None
         try:
-            placement = choose_placement(res.shape, text, part.tech, cfg, neighbours)
+            placement = None
+            if qr_url:  # с QR; не влезло или место закрыто — без QR
+                try:
+                    placement = choose_placement(res.shape, text, part.tech, cfg, neighbours, qr_url=qr_url)
+                    if placement.hidden > 0.5:
+                        placement = None
+                except MarkingError:
+                    placement = None
+            if placement is None:
+                placement = choose_placement(res.shape, text, part.tech, cfg, neighbours)
         except MarkingError as e:
             shutil.rmtree(out)
             raise ProjectError(f"{part.id}: {e}. Задайте marking.face/height в part.yaml или enabled: false") from e
