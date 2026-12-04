@@ -136,6 +136,13 @@ class Assembly:
         self.travels = travels or {}
         self.instances: list[Instance] = []
         self.subassemblies: list[tuple[str, int]] = []
+        self.allowed: list[tuple[str, str, float, str]] = []
+
+    def allow(self, a: str, b: str, max_volume: float, reason: str) -> "Assembly":
+        """Задуманное пересечение (натяг, посадка, заведомая разница высот): check его не считает ошибкой,
+        пока объём не больше max_volume мм³. a и b — номер, имя покупной или name экземпляра."""
+        self.allowed.append((a, b, float(max_volume), reason))
+        return self
 
     def add(self, ref: str, loc: LocSpec = None, count: int = 1, name: str | None = None,
             bom: bool = True) -> "Assembly":
@@ -176,6 +183,16 @@ def load_assembly(project: Project, key: str) -> LoadedAssembly:
         raise BuildError(f"{asms[key]}: определите переменную assembly = Assembly(...)")
     for inst in asm.instances:  # нормализуем ссылки к постоянным номерам
         inst.part_id = project.part(inst.part_id).id
+    norm = []
+    for a, b, v, why in asm.allowed:
+        ids = []
+        for ref in (a, b):
+            try:
+                ids.append(project.part(ref).id)
+            except ProjectError:
+                ids.append(ref)  # name экземпляра
+        norm.append((ids[0], ids[1], v, why))
+    asm.allowed = norm
     return LoadedAssembly(key, asms[key], asm, reads)
 
 

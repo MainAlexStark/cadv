@@ -62,6 +62,7 @@ assembly.add("FRZ-Z-02", loc=lambda t: Pos(t["z"], 0, 28))
 assembly.add("FRZ-X-01@r2")      # закрепить ревизию
 assembly.include("axis_y")       # вложенная сборка (для BOM)
 assembly.add("FRZ-X-01", bom=False)  # нужна для проверок, а в BOM идёт из другой сборки
+assembly.allow("FRZ-X-03", "BF12", 120, "ось BF12 на 0,1 выше HM12 — задумано")  # не ошибка check
 ```
 
 `iface()` читайте в теле скрипта, а не внутри `lambda`: положения считаются уже после выполнения скрипта.

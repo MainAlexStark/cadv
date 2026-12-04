@@ -17,7 +17,7 @@ from build123d import Edge, Shape, Vector, export_step, export_stl, import_step
 
 from . import __version__, gitutil
 from .build import (
-    BuildError, BuildResult, GeometryCache, LoadedAssembly, assembly_shapes, build_part, load_assembly,
+    BuildError, BuildResult, GeometryCache, LoadedAssembly, build_part, load_assembly,
 )
 from .interfaces import canonical, effective_value
 from .marking import (
@@ -401,17 +401,28 @@ def check_assembly(project: Project, key: str, cache: GeometryCache | None = Non
     cache = cache or GeometryCache(project)
     try:
         corners = la.assembly.travel_corners()
+        def allowed(ia, ib, vol):
+            keys_a, keys_b = {ia.part_id, ia.name}, {ib.part_id, ib.name}
+            for a, b, vmax, _why in la.assembly.allowed:
+                if ((a in keys_a and b in keys_b) or (a in keys_b and b in keys_a)) and vol <= vmax:
+                    return True
+            return False
+
         for travel in corners:
-            shapes = assembly_shapes(project, la, travel, cache)
+            placed = []
+            for inst in la.assembly.instances:
+                shape = cache.get(inst.part_id, inst.pinned)
+                if shape is not None:
+                    placed.append((inst, inst.name or inst.part_id, shape.moved(inst.location(travel))))
             pos = ", ".join(f"{k}={v}" for k, v in travel.items()) or "положение по умолчанию"
-            for i in range(len(shapes)):
-                for j in range(i + 1, len(shapes)):
-                    (na, a), (nb, b) = shapes[i], shapes[j]
+            for i in range(len(placed)):
+                for j in range(i + 1, len(placed)):
+                    (ia, na, a), (ib, nb, b) = placed[i], placed[j]
                     if a.bounding_box().disjoint(b.bounding_box()):
                         continue
                     common = a & b
                     vol = common.volume if common is not None else 0.0
-                    if vol > 0.01:
+                    if vol > 0.01 and not allowed(ia, ib, vol):
                         issues.append(CheckIssue("error", key, f"пересечение {na} и {nb}: {vol:.2f} мм³ ({pos})"))
         issues += _check_marking_visibility(project, la, cache)
     except (BuildError, ProjectError) as e:

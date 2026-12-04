@@ -87,6 +87,9 @@ def test_check_collision_and_snapshot(frezer):
     issues = ops.check(Project(frezer.root), "axis_z")
     assert issues and issues[0].level == "error" and "пересечение" in issues[0].message
     assert len(issues) == 2  # в обоих крайних положениях хода z
+    # задуманное пересечение: allow с пределом объёма
+    write(asm, asm.read_text() + 'assembly.allow("FRZ-Z-01", "FRZ-Z-02", 1e6, "натяг")\n')
+    assert ops.check(Project(frezer.root), "axis_z") == []
 
 
 def test_marking_visibility_warning(frezer):
