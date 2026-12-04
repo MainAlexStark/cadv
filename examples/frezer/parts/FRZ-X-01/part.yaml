@@ -1,0 +1,6 @@
+name: Плита X
+tech: laser
+material: Сталь 3
+thickness: 3
+marking:
+  face: auto

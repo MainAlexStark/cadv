@@ -1,0 +1,14 @@
+code: FRZ
+name: Фрезер
+units: mm
+main_branch: main
+nodes:
+  B: Основание
+  Y: Ось Y
+  P: Портал
+  X: Ось X
+  Z: Ось Z
+materials:
+  D16T: Д16Т
+  PETG: PETG
+  ST3: Сталь 3

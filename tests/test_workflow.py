@@ -1,0 +1,154 @@
+import json
+
+import ezdxf
+from build123d import import_step
+
+from cadv import ops
+from cadv.mcp_server import make_tools
+from cadv.project import Project
+from conftest import git, write
+
+
+def test_release_and_no_bump_on_refactor(frezer):
+    r1 = ops.release(frezer, "FRZ-Z-01")
+    assert r1.created and str(r1.rev) == "r1"
+    m = json.loads((r1.path / "manifest.json").read_text())
+    assert m["label"] == "FRZ-Z-01.r1" and m["marking"]["text"] == "FRZ-Z-01 r1" and m["marking"]["face"] == "+Z"
+    assert "FRZ-Z-01/r1" in git(frezer.root, "tag")
+    # гравировка сняла материал, а «сырая» модель — нет
+    raw = import_step(str(r1.path / "model_raw.step"))
+    marked = import_step(str(r1.path / "model.step"))
+    assert raw.volume - marked.volume > 1
+    # выбор грани записан в part.yaml
+    assert "chosen" in (frezer.part("FRZ-Z-01").path / "part.yaml").read_text()
+
+    # переписали скрипт иначе, геометрия та же → ревизия не растёт
+    script = frezer.part("FRZ-Z-01").script
+    write(script, script.read_text().replace("plate = Box(L, W, T)", "plate = Box(W, L, T).rotate(Axis.Z, 90)"))
+    st = ops.part_status(Project(frezer.root), "FRZ-Z-01")
+    assert st.state == "refactor"
+    r = ops.release(Project(frezer.root), "FRZ-Z-01")
+    assert not r.created and str(r.rev) == "r1"
+
+    # геометрия изменилась → r2
+    write(script, script.read_text().replace("L, W, T = 200, 120, 15", "L, W, T = 210, 120, 15"))
+    p = Project(frezer.root)
+    assert ops.part_status(p, "FRZ-Z-01").state == "changed"
+    r2 = ops.release(p, "FRZ-Z-01")
+    assert str(r2.rev) == "r2"
+    d = ops.diff(p, "FRZ-Z-01", "r1", "r2")
+    assert d["bbox"]["a"][0] == 200 and d["bbox"]["b"][0] == 210
+
+
+def test_laser_and_print_outputs(frezer):
+    rx = ops.release(frezer, "FRZ-X-01")
+    doc = ezdxf.readfile(rx.path / "part.dxf")
+    layers = {e.dxf.layer for e in doc.modelspace()}
+    assert {"CUT", "ENGRAVE"} <= layers
+    rz = ops.release(frezer, "FRZ-Z-02")
+    assert (rz.path / "model.stl").exists()
+    assert rz.manifest["marking"]["normal"][2] > -0.9  # не на нижней грани (стол принтера)
+
+
+def test_measure_makes_dependents_stale(frezer):
+    for pid in ("FRZ-Z-01", "FRZ-Z-02", "FRZ-X-01"):
+        ops.release(frezer, pid)
+    res = ops.measure(frezer, "SFU1605.nut_length", 57)
+    assert sorted(res["stale"]) == ["FRZ-X-01.r1", "FRZ-Z-02.r1"]
+    st = ops.status(Project(frezer.root), build=False)
+    assert st["parts"]["FRZ-Z-02"].state == "stale"
+    assert st["parts"]["FRZ-Z-01"].state == "ok"
+    # замер, который не меняет геометрию: release отмечает ревизию проверенной без роста номера
+    ops.measure(frezer, "HM12.axis_height", 24.9)  # Плита Z его не читает
+    p = Project(frezer.root)
+    assert ops.part_status(p, "FRZ-Z-01").state == "ok"
+
+
+def test_ack_without_geometry_change(frezer):
+    # скрипт читает hole_d, но геометрия от него не зависит: новый замер → «устарела», выпуск → только отметка «проверена»
+    ops.release(frezer, "FRZ-Z-01")
+    write(frezer.part("FRZ-Z-01").script,
+          frezer.part("FRZ-Z-01").script.read_text().replace('d = iface(f"{key}.hole_d")', 'd = 6.6 if key == "HM12" else 5.5\n    iface(f"{key}.hole_d")'))
+    ops.measure(frezer, "HM12.hole_d", 6.8)
+    p = Project(frezer.root)
+    assert ops.part_status(p, "FRZ-Z-01").state == "stale"
+    r = ops.release(p, "FRZ-Z-01")
+    assert not r.created and "проверенная" in r.message
+    assert ops.part_status(Project(frezer.root), "FRZ-Z-01").state in ("ok", "refactor")
+
+
+def test_check_collision_and_snapshot(frezer):
+    assert ops.check(frezer, "axis_z") == []
+    assert ops.status(Project(frezer.root), build=False)["assemblies"]["axis_z"].state == "ok"
+    asm = frezer.root / "assemblies" / "axis_z.py"
+    write(asm, asm.read_text().replace("T / 2 + h / 2 + 0.5", "T / 2 + h / 2 - 3"))
+    issues = ops.check(Project(frezer.root), "axis_z")
+    assert issues and issues[0].level == "error" and "пересечение" in issues[0].message
+    assert len(issues) == 2  # в обоих крайних положениях хода z
+
+
+def test_marking_visibility_warning(frezer):
+    ops.release(frezer, "FRZ-Z-01")  # надпись сверху (+Z) по центру
+    write(frezer.root / "assemblies" / "cover.py",
+          "from build123d import Pos\nfrom cadv import Assembly\n"
+          "assembly = Assembly('Крышка')\n"
+          "assembly.add('FRZ-Z-01')\n"
+          "assembly.add('FRZ-X-01', loc=Pos(0, 0, 30))\n")
+    issues = ops.check(Project(frezer.root), "cover")
+    assert any(i.level == "warning" and "маркировка FRZ-Z-01" in i.message for i in issues)
+
+
+def test_bom(frezer):
+    ops.release(frezer, "FRZ-Z-01")
+    rows = {r["part"]: r for r in ops.bom(frezer)}
+    assert rows["FRZ-Z-01"]["qty"] == 1 and rows["FRZ-Z-01"]["rev"] == "r1"
+    assert rows["FRZ-Z-02"]["rev"] == "не выпущена"
+    assert rows["FRZ-Z-P01"]["article"] == "HM12-SFU1605"
+
+
+def test_branch_merge_renumbers(frezer):
+    ops.release(frezer, "FRZ-X-01")
+    git(frezer.root, "add", "-A"); git(frezer.root, "commit", "-qm", "wip", "--allow-empty")
+    ops.branch_create(frezer, "z1610", "винт Z 1610")
+    p = Project(frezer.root)
+    ops.measure(p, "SFU1605.nut_length", 57)
+    r = ops.release(Project(frezer.root), "FRZ-X-01")
+    assert str(r.rev) == "r2-z1610" and r.manifest["marking"]["text"] == "FRZ-X-01 r2-z1610"
+    git(frezer.root, "checkout", "-q", "main")
+    p = Project(frezer.root)
+    assert p.latest("FRZ-X-01").rev.branch is None  # в main ветка не видна
+    res = ops.merge(p, "z1610")
+    assert res["renumbered"] == [{"part": "FRZ-X-01", "from": "r2-z1610", "to": "r3"}]
+    assert res["issues"] == []
+    p = Project(frezer.root)
+    r3 = p.revision("FRZ-X-01", "r3")
+    assert r3.manifest["alias_of"] == "r2-z1610"
+    assert ops.branches_meta(p)["z1610"]["state"] == "merged"
+    w = ops.where(p, "FRZ-X-01")
+    assert any(h["rev"] == "r2-z1610" and h["branch_state"] == "merged" for h in w["revisions"])
+
+
+def test_branch_close(frezer):
+    ops.branch_create(frezer, "alt", "вариант B")
+    ops.branch_close(Project(frezer.root), "alt")
+    p = Project(frezer.root)
+    assert p.branch() == "main" and ops.branches_meta(p)["alt"]["state"] == "closed"
+
+
+def test_instances(frezer):
+    ops.release(frezer, "FRZ-Z-01")
+    frezer.set_instance("FRZ-Z-01", "r1", "made", ordered=2, made=2)
+    h = ops.history(frezer, "FRZ-Z-01")[0]
+    assert h["status"] == "made" and h["counts"]["made"] == 2
+    assert ops.where(frezer, "FRZ-Z-01")["physically_made"] == ["r1"]
+
+
+def test_mcp_tools(frezer):
+    tools = make_tools(frezer.root)
+    assert {"parts_list", "part_history", "part_diff", "stale_check", "release", "branch_create",
+            "where_used"} <= set(tools)
+    parts = json.loads(tools["parts_list"]())
+    assert {r["part"] for r in parts} >= {"FRZ-Z-01", "FRZ-Z-P01"}
+    out = json.loads(tools["release"]("FRZ-Z-02"))
+    assert out["created"] and out["rev"] == "r1"
+    assert json.loads(tools["part_history"]("FRZ-Z-02"))[0]["rev"] == "r1"

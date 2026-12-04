@@ -1,0 +1,8 @@
+number: FRZ-Z-P01
+name: Опора плавающая HM12
+article: HM12-SFU1605
+seller: Ozon
+interfaces:
+  axis_height: {catalog: 25.0}
+  holes_dx: {catalog: 52.0}
+  hole_d: {catalog: 6.6}

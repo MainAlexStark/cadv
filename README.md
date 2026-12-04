@@ -1,2 +1,126 @@
 # cadv
-A version control system for built123 projects created using LLMs. The project enables the automated generation of convenient numbering and labeling for parts, as well as the implementation of dependencies and branches.
+
+Система учёта версий для CAD-проектов на [build123d](https://github.com/gumyr/build123d), которые пишет LLM.
+Поверх обычного git: постоянные номера деталей, ревизии по геометрии, зависимости через интерфейсы,
+маркировка номера на самой детали, ветки-альтернативы с перенумерацией при слиянии, MCP-сервер для Claude.
+
+Концепция: [docs/concept.md](docs/concept.md).
+
+## Установка
+
+```bash
+pip install -e .            # CLI cadv
+pip install -e '.[mcp,dev]' # + MCP-сервер и тесты
+```
+
+## Обозначения
+
+`ПРОЕКТ-УЗЕЛ-НОМЕР.rРЕВИЗИЯ`, например `FRZ-Z-03.r2`. В ветке — суффикс: `FRZ-X-01.r4-z1610`.
+Покупные: `FRZ-Z-P01`, без ревизии (артикул и замеры вместо неё). Номер выдаётся автоматически
+(`cadv new`) и не переиспользуется после удаления детали.
+
+Ревизия растёт только при изменении **геометрического хэша** (объём, площадь, центр масс, тензор инерции,
+отверстия — диаметр, центр, ось, глубина; плюс материал, толщина, посадка). Переписали скрипт, а форма та же —
+ревизия не растёт (`cadv status` покажет «рефакторинг»).
+
+## Проект
+
+```
+frezer/
+  project.yaml               # код FRZ, узлы, материалы
+  parts/FRZ-Z-01/part.py     # геометрия: переменная part (или функция build())
+  parts/FRZ-Z-01/part.yaml   # название, tech: mill|laser|print, материал, marking, свои интерфейсы
+  vendor/HM12/interface.yaml # покупная: номер, артикул, интерфейсы {catalog, measured}
+  assemblies/axis_z.py       # assembly = Assembly(...): экземпляры, положения, ходы
+  releases/FRZ-Z-01/r1/      # замороженный выпуск: manifest.json, model.step, model_raw.step, part.dxf / model.stl
+  releases/FRZ-Z-01/instances.yaml  # статус и счётчики физических экземпляров
+```
+
+Размеры других деталей скрипт берёт только через интерфейсы — так cadv строит граф зависимостей:
+
+```python
+from build123d import *
+from cadv import iface
+
+dx = iface("HM12.holes_dx")      # покупная по имени папки
+d = iface("FRZ-Z-P01.hole_d")    # или по номеру
+part = Box(200, 120, 15) - Pos(80, dx / 2, 0) * Cylinder(d / 2, 15)
+```
+
+Сборка с ходами (для проверки пересечений в крайних положениях):
+
+```python
+from build123d import Pos
+from cadv import Assembly
+
+assembly = Assembly("Ось Z", travels={"z": (-40, 40)})
+assembly.add("FRZ-Z-01")
+assembly.add("FRZ-Z-02", loc=lambda t: Pos(t["z"], 0, 28))
+assembly.add("FRZ-X-01@r2")      # закрепить ревизию
+assembly.include("axis_y")       # вложенная сборка (для BOM)
+```
+
+## Команды
+
+| Команда | Что делает |
+|---|---|
+| `cadv init FRZ --node Z="Ось Z"` | новый проект (и git-репозиторий) |
+| `cadv new Z "Плита Z" --tech mill --material Д16Т` | деталь со следующим номером в узле |
+| `cadv vendor HM12 Z "Опора HM12" --iface axis_height=25` | покупная деталь |
+| `cadv measure HM12.axis_height 24.9` | внести замер; покажет, какие ревизии устарели |
+| `cadv build [деталь\|сборка]` | собрать в `build/`, посчитать хэш, показать прочитанные интерфейсы |
+| `cadv status` | что изменилось по геометрии, что устарело из-за интерфейсов, какие сборки требуют проверки |
+| `cadv diff FRZ-Z-01 r1 [r2] [--svg out.svg]` | объём, габариты, отверстия до/после, интерфейсы; картинка наложения (зелёный — добавлено, красный — удалено) |
+| `cadv check [сборка]` | все детали собираются; пересечения в крайних положениях ходов; видимость маркировки лучами |
+| `cadv release FRZ-Z-01` | новая ревизия (если хэш изменился): маркировка, STEP/DXF/STL, manifest, коммит и тег `FRZ-Z-01/r2` |
+| `cadv bom [сборка] [--csv f]` | спецификация с ревизиями и статусами |
+| `cadv where FRZ-Z-01` | в каких сборках и ветках стоит, какие ревизии изготовлены |
+| `cadv log FRZ-Z-01` | история ревизий |
+| `cadv mark FRZ-Z-01.r2 made --made 2` | статус и счётчики физических экземпляров |
+| `cadv branch z1610 "винт 1610"` / `--close` | ветка-альтернатива от main / закрыть без слияния |
+| `cadv merge z1610` | слить: `r2-z1610` → следующая свободная `r3` (`alias_of` в манифесте), пересборка и check |
+| `cadv mcp` | MCP-сервер (stdio) |
+
+Глобальные флаги: `-C папка`, `--json`.
+
+## Маркировка
+
+На `cadv release` номер с ревизией («FRZ-Z-01 r2») наносится тем же способом, каким делается деталь:
+фрезер — гравировка 0,25 мм, высота 5 мм (до 4); лазер — слой `ENGRAVE` в DXF, контур в `CUT`;
+печать — вдавленная надпись 0,5 мм, не на нижней грани. Грань выбирается автоматически: плоская,
+надпись помещается с отступом 2 мм от краёв и отверстий, предпочтение −Y / +Z (для фрезера +Z — та же установка),
+затем площадь. Выбор записывается в `part.yaml` (`marking.chosen`); переопределить: `marking: {face: "-Y", height: 6, depth: 0.3, mode: emboss, font: ...}`
+или `enabled: false`. Маркировка в хэш не входит. `cadv check` предупредит, если надпись в сборке закрыта.
+
+## MCP
+
+```json
+{"mcpServers": {"cadv": {"command": "cadv", "args": ["-C", "/путь/к/frezer", "mcp"]}}}
+```
+
+Инструменты: `parts_list`, `part_history`, `part_diff`, `stale_check`, `where_used`, `bom`, `check`,
+`release`, `branch_create`, `measure` (последние три изменяют репозиторий).
+
+## Пример
+
+[examples/frezer](examples/frezer) — кусок оси Z фрезера: плита Z (фрезер), корпус гайки (печать), плита X (лазер),
+опоры HM12/BF12 и ШВП SFU1605 как покупные. Сценарий из концепции (ветка z1610, `SFU1605.nut_length` 42 → 57,
+устаревают плита X и корпус гайки, плита Z — нет) проверяется тестами.
+
+```bash
+cp -r examples/frezer /tmp/frezer && cd /tmp/frezer && git init -q -b main && git add -A && git commit -qm init
+cadv status && cadv release FRZ-Z-01 && cadv bom
+```
+
+## Что пока не сделано (по плану концепции)
+
+- G-код, QR/DataMatrix рядом с номером, статический веб-просмотрщик.
+- Однолинейный (single-stroke) шрифт для гравировки фрезером — сейчас контурный шрифт по умолчанию, задаётся `marking.font`.
+- Автовыбор грани при выпуске не учитывает соседние детали сборки; закрытую надпись ловит `cadv check`.
+- Синхронизация BOM с таблицей комплектующих, связка с Fusion.
+
+## Тесты
+
+```bash
+pytest
+```

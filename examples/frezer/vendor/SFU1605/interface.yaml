@@ -1,0 +1,8 @@
+number: FRZ-Z-P03
+name: ШВП SFU1605 с гайкой
+article: SFU1605-400
+seller: Ozon
+interfaces:
+  nut_length: {catalog: 42.0}
+  nut_body_d: {catalog: 28.0}
+  nut_flange_d: {catalog: 48.0}

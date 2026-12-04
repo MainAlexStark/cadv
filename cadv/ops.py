@@ -1,0 +1,679 @@
+"""Операции cadv: status, release, diff, check, bom, where, history, branch, merge.
+
+Одна библиотека для CLI и MCP-сервера.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from build123d import Edge, Shape, Vector, export_step, export_stl, import_step
+
+from . import __version__, gitutil
+from .build import (
+    BuildError, BuildResult, GeometryCache, LoadedAssembly, assembly_shapes, build_part, load_assembly,
+)
+from .interfaces import canonical, effective_value
+from .marking import (
+    MarkingError, Placement, apply_marking, choose_placement, export_laser_dxf, laser_profile,
+    _dir_name,
+)
+from .naming import Rev, marking_text
+from .project import STATUS_RU, Project, ProjectError, Revision, _dump_yaml, _load_yaml
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+# ================================================================ status ====
+
+@dataclass
+class PartStatus:
+    part_id: str
+    name: str
+    state: str  # new | changed | stale | refactor | ok | error | vendor
+    latest: str | None = None
+    current_hash: str | None = None
+    released_hash: str | None = None
+    stale: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+    error: str | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "part": self.part_id, "name": self.name, "state": self.state, "latest": self.latest,
+            "current_hash": self.current_hash, "released_hash": self.released_hash,
+            "stale": {k: {"released_with": a, "now": b} for k, (a, b) in self.stale.items()},
+            "error": self.error,
+        }
+
+
+STATE_RU = {
+    "new": "новая, не выпущена",
+    "changed": "геометрия изменена — нужна новая ревизия",
+    "stale": "устарела: изменились интерфейсы — требует проверки",
+    "refactor": "скрипт изменён, геометрия та же — ревизия не растёт",
+    "ok": "без изменений",
+    "error": "ошибка сборки",
+    "vendor": "покупная",
+}
+
+
+def current_iface_values(project: Project, refs: list[str]) -> dict[str, Any]:
+    sources = project.interface_sources()
+    out: dict[str, Any] = {}
+    for ref in refs:
+        key, _, name = ref.partition(".")
+        src = sources.get(key)
+        out[ref] = effective_value(src.values[name]) if src and name in src.values else "<удалён>"
+    return out
+
+
+def stale_interfaces(project: Project, rev: Revision) -> dict[str, tuple[Any, Any]]:
+    """Интерфейсы, значения которых изменились с момента выпуска ревизии (с учётом «проверено»)."""
+    used: dict[str, Any] = dict(rev.manifest.get("interfaces", {}))
+    acked = project.instances(rev.part_id).get(str(rev.rev), {}).get("checked_interfaces") or {}
+    used.update(acked)
+    now = current_iface_values(project, list(used))
+    return {k: (used[k], now[k]) for k in used if canonical(used[k]) != canonical(now[k])}
+
+
+def part_status(project: Project, part_id: str, build: bool = True) -> PartStatus:
+    part = project.part(part_id)
+    if part.vendor:
+        return PartStatus(part.id, part.name, "vendor")
+    latest = project.latest(part.id)
+    st = PartStatus(part.id, part.name, "ok", latest=str(latest.rev) if latest else None,
+                    released_hash=latest.manifest.get("geom_hash") if latest else None)
+    res: BuildResult | None = None
+    if build:
+        try:
+            res = build_part(project, part)
+            st.current_hash = res.geom_hash
+        except (BuildError, ProjectError) as e:
+            st.state, st.error = "error", str(e)
+            return st
+    if latest is None:
+        st.state = "new"
+        return st
+    st.stale = stale_interfaces(project, latest)
+    if res is not None and res.geom_hash != st.released_hash:
+        st.state = "changed"
+    elif st.stale:
+        st.state = "stale"
+    elif res is not None and res.script_hash != latest.manifest.get("script_hash"):
+        st.state = "refactor"
+    return st
+
+
+@dataclass
+class AssemblyStatus:
+    key: str
+    name: str
+    state: str  # ok | unchecked | stale | error
+    reasons: list[str] = field(default_factory=list)
+
+    def to_json(self) -> dict[str, Any]:
+        return {"assembly": self.key, "name": self.name, "state": self.state, "reasons": self.reasons}
+
+
+def _snapshot_path(project: Project, key: str) -> Path:
+    return project.root / ".cadv" / "checked" / f"{key}.json"
+
+
+def assembly_status(project: Project, key: str, part_states: dict[str, PartStatus]) -> AssemblyStatus:
+    try:
+        la = load_assembly(project, key)
+    except (BuildError, ProjectError) as e:
+        return AssemblyStatus(key, key, "error", [str(e)])
+    reasons = []
+    for inst in la.assembly.instances:
+        ps = part_states.get(inst.part_id)
+        if ps and ps.state in ("changed", "stale", "error") and inst.pinned is None:
+            reasons.append(f"{inst.part_id}: {STATE_RU[ps.state]}")
+    snap_p = _snapshot_path(project, key)
+    if not snap_p.exists():
+        return AssemblyStatus(key, la.assembly.name, "unchecked", reasons + ["ещё не проверялась (cadv check)"])
+    snap = json.loads(snap_p.read_text("utf-8"))
+    now = current_iface_values(project, list(snap.get("interfaces", {})))
+    for ref, old in snap.get("interfaces", {}).items():
+        if canonical(old) != canonical(now[ref]):
+            reasons.append(f"{ref}: {old} → {now[ref]}")
+    for pid, h in snap.get("parts", {}).items():
+        ps = part_states.get(pid)
+        if ps and ps.current_hash and h and ps.current_hash != h:
+            reasons.append(f"{pid}: геометрия изменилась после проверки")
+    return AssemblyStatus(key, la.assembly.name, "stale" if reasons else "ok", reasons)
+
+
+def status(project: Project, build: bool = True) -> dict[str, Any]:
+    parts = {pid: part_status(project, pid, build) for pid, p in project.parts().items() if not p.vendor}
+    asms = {k: assembly_status(project, k, parts) for k in project.assemblies()}
+    return {"branch": project.branch(), "parts": parts, "assemblies": asms}
+
+
+# =============================================================== release ====
+
+@dataclass
+class ReleaseResult:
+    part_id: str
+    rev: Rev | None
+    created: bool
+    message: str
+    path: Path | None = None
+    manifest: dict[str, Any] | None = None
+
+
+def release(project: Project, part_id: str, force: bool = False, commit: bool = True,
+            marking: bool = True) -> ReleaseResult:
+    part = project.part(part_id)
+    if part.vendor:
+        raise ProjectError(f"{part.id} покупная: ревизий нет, внесите замеры (cadv measure)")
+    res = build_part(project, part)
+    latest = project.latest(part.id)
+    if latest and latest.manifest.get("geom_hash") == res.geom_hash and not force:
+        stale = stale_interfaces(project, latest)
+        if stale:  # геометрия та же при новых интерфейсах: фиксируем, что ревизия проверена
+            data = project.instances(part.id)
+            rec = data.setdefault(str(latest.rev), {"status": "released"})
+            rec.setdefault("checked_interfaces", {}).update({k: v[1] for k, v in stale.items()})
+            _dump_yaml(project._instances_path(part.id), data)
+            if commit and gitutil.is_repo(project.root):
+                gitutil.commit(project.root, [str(project.releases_dir(part.id).relative_to(project.root))],
+                               f"cadv: {latest.label} проверена с новыми интерфейсами")
+            return ReleaseResult(part.id, latest.rev, False,
+                                 f"Геометрия не изменилась: {latest.label} остаётся, отмечена как проверенная "
+                                 f"с новыми значениями интерфейсов ({', '.join(stale)})", latest.path, latest.manifest)
+        return ReleaseResult(part.id, latest.rev, False,
+                             f"Геометрический хэш тот же ({res.geom_hash}): ревизия не растёт, актуальна {latest.label}",
+                             latest.path, latest.manifest)
+
+    suffix = project.branch_suffix()
+    rev = project.next_rev(part.id, suffix)
+    out = project.releases_dir(part.id) / str(rev)
+    out.mkdir(parents=True, exist_ok=False)
+    text = marking_text(part.pn, rev)
+    files: dict[str, str] = {}
+
+    assert res.shape is not None
+    export_step(res.shape, str(out / "model_raw.step"))
+    files["model_raw.step"] = "геометрия без маркировки"
+
+    placement: Placement | None = None
+    cfg = dict(part.marking or {})
+    if marking and cfg.get("enabled", True):
+        if part.tech == "laser" and cfg.get("face", "auto") == "auto":
+            plane, _ = laser_profile(res.shape)
+            cfg["face"] = _dir_name(plane.z_dir)
+        try:
+            placement = choose_placement(res.shape, text, part.tech, cfg)
+        except MarkingError as e:
+            shutil.rmtree(out)
+            raise ProjectError(f"{part.id}: {e}. Задайте marking.face/height в part.yaml или enabled: false") from e
+    marked = apply_marking(res.shape, placement, part.tech, cfg) if placement else res.shape
+    export_step(marked, str(out / "model.step"))
+    files["model.step"] = "деталь с маркировкой" if placement and part.tech != "laser" else "деталь"
+    if part.tech == "laser":
+        export_laser_dxf(res.shape, placement, str(out / "part.dxf"), cfg)
+        files["part.dxf"] = "контур CUT + слой ENGRAVE"
+    if part.tech == "print":
+        export_stl(marked, str(out / "model.stl"))
+        files["model.stl"] = "для слайсера"
+
+    manifest = {
+        "part": part.id,
+        "rev": str(rev),
+        "label": part.pn.with_rev(rev),
+        "name": part.name,
+        "tech": part.tech,
+        "material": part.material,
+        "thickness": part.thickness,
+        "fit": part.fit,
+        "geom_hash": res.geom_hash,
+        "script_hash": res.script_hash,
+        "summary": res.summary,
+        "interfaces": res.reads,
+        "marking": placement.to_json() if placement else None,
+        "branch": project.branch(),
+        "source_commit": gitutil.head(project.root) if gitutil.is_repo(project.root) else None,
+        "alias_of": None,
+        "created": _now(),
+        "cadv": __version__,
+        "files": {name: {"sha256": _sha(out / name), "what": what} for name, what in files.items()},
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), "utf-8")
+    shutil.copy2(part.script, out / "part.py")
+    data = project.instances(part.id)
+    data[str(rev)] = {"status": "released", "ordered": 0, "made": 0, "installed": 0, "removed": 0}
+    _dump_yaml(project._instances_path(part.id), data)
+
+    if placement:  # выбор грани записывается в part.yaml, его можно переопределить
+        pyaml = part.path / "part.yaml"
+        meta = _load_yaml(pyaml)
+        meta.setdefault("marking", {})["chosen"] = placement.to_json()
+        _dump_yaml(pyaml, meta)
+
+    if commit and gitutil.is_repo(project.root):
+        rel = lambda p: str(p.relative_to(project.root))  # noqa: E731
+        sources = project.interface_sources()
+        deps = {rel(project.part(sources[r.split(".")[0]].part_id).path) for r in res.reads}
+        gitutil.commit(project.root, [rel(part.path), rel(project.releases_dir(part.id)), *sorted(deps)],
+                       f"cadv release {manifest['label']}")
+        gitutil.tag(project.root, f"{part.id}/{rev}", f"{manifest['label']} {part.name}")
+    return ReleaseResult(part.id, rev, True, f"Выпущена {manifest['label']} (хэш {res.geom_hash})", out, manifest)
+
+
+# ================================================================== diff ====
+
+def _summary_for(project: Project, part_id: str, rev: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    if rev in ("work", "working", "@"):
+        res = build_part(project, project.part(part_id), write=False)
+        return "рабочая", res.summary or {}, res.reads
+    r = project.revision(part_id, rev)
+    return str(r.rev), r.manifest["summary"], r.manifest.get("interfaces", {})
+
+
+def _bbox_size(s: dict[str, Any]) -> list[float]:
+    return [round(b - a, 2) for a, b in zip(s["bbox_min"], s["bbox_max"])]
+
+
+def diff(project: Project, part_id: str, a: str, b: str = "work", svg: Path | None = None) -> dict[str, Any]:
+    part = project.part(part_id)
+    la, sa, ia = _summary_for(project, part.id, a)
+    lb, sb, ib = _summary_for(project, part.id, b)
+    key = lambda h: json.dumps(h, sort_keys=True)  # noqa: E731
+    ha, hb = {key(h): h for h in sa["holes"]}, {key(h): h for h in sb["holes"]}
+    out = {
+        "part": part.id, "a": la, "b": lb,
+        "volume": {"a": sa["volume"], "b": sb["volume"], "delta": round(sb["volume"] - sa["volume"], 2)},
+        "bbox": {"a": _bbox_size(sa), "b": _bbox_size(sb)},
+        "center_of_mass": {"a": sa["center_of_mass"], "b": sb["center_of_mass"]},
+        "holes_added": [hb[k] for k in hb if k not in ha],
+        "holes_removed": [ha[k] for k in ha if k not in hb],
+        "interfaces": {k: {"a": ia.get(k), "b": ib.get(k)}
+                       for k in sorted(set(ia) | set(ib)) if canonical(ia.get(k)) != canonical(ib.get(k))},
+    }
+    if svg is not None:
+        out["svg"] = str(diff_svg(project, part.id, a, b, svg))
+    return out
+
+
+def _shape_for(project: Project, part_id: str, rev: str) -> Shape:
+    if rev in ("work", "working", "@"):
+        shape = build_part(project, project.part(part_id), write=False).shape
+        assert shape is not None
+        return shape
+    return import_step(str(project.revision(part_id, rev).path / "model_raw.step"))
+
+
+def diff_svg(project: Project, part_id: str, a: str, b: str, path: Path) -> Path:
+    """Картинка наложения: общее серым, добавленное зелёным, удалённое красным (изометрия)."""
+    from build123d import ColorIndex, ExportSVG, LineType
+
+    sa, sb = _shape_for(project, part_id, a), _shape_for(project, part_id, b)
+    layers = {"common": (sa & sb, ColorIndex.GRAY), "added": (sb - sa, ColorIndex.GREEN),
+              "removed": (sa - sb, ColorIndex.RED)}
+    bb = sa.bounding_box().add(sb.bounding_box())
+    c = bb.center()
+    origin = (c.X + bb.diagonal * 2, c.Y - bb.diagonal * 2, c.Z + bb.diagonal * 2)
+    svg = ExportSVG(margin=5, line_weight=0.3)
+    for name, (shape, color) in layers.items():
+        svg.add_layer(name, line_color=color, line_type=LineType.CONTINUOUS)
+        if shape is None or not shape.faces():
+            continue
+        visible, _hidden = shape.project_to_viewport(origin, viewport_up=(0, 0, 1), look_at=(c.X, c.Y, c.Z))
+        if visible:
+            svg.add_shape(visible, layer=name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    svg.write(str(path))
+    return path
+
+
+# ================================================================= check ====
+
+@dataclass
+class CheckIssue:
+    level: str  # error | warning
+    where: str
+    message: str
+
+    def to_json(self) -> dict[str, str]:
+        return {"level": self.level, "where": self.where, "message": self.message}
+
+
+def _rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: float = 100.0) -> float:
+    """Доля лучей (по нормали и под ±30° в 4 стороны), упирающихся в другие детали ближе reach."""
+    n = normal.normalized()
+    t = Vector(1, 0, 0) if abs(n.X) < 0.9 else Vector(0, 1, 0)
+    u = n.cross(t).normalized()
+    v = n.cross(u).normalized()
+    import math
+    tan30 = math.tan(math.radians(30))
+    dirs = [n] + [(n + d * tan30).normalized() for d in (u, -u, v, -v)]
+    start = origin + n * 0.3
+    blocked = 0
+    for d in dirs:
+        ray = Edge.make_line(start, start + d * reach)
+        for o in others:
+            if ray.bounding_box().disjoint(o.bounding_box()):
+                continue
+            inter = ray & o
+            if inter is not None and len(inter.edges()) + len(inter.vertices()) > 0:
+                blocked += 1
+                break
+    return blocked / len(dirs)
+
+
+def check_assembly(project: Project, key: str, cache: GeometryCache | None = None,
+                   write_snapshot: bool = True) -> list[CheckIssue]:
+    issues: list[CheckIssue] = []
+    try:
+        la = load_assembly(project, key)
+    except (BuildError, ProjectError) as e:
+        return [CheckIssue("error", key, str(e))]
+    cache = cache or GeometryCache(project)
+    try:
+        corners = la.assembly.travel_corners()
+        for travel in corners:
+            shapes = assembly_shapes(project, la, travel, cache)
+            pos = ", ".join(f"{k}={v}" for k, v in travel.items()) or "положение по умолчанию"
+            for i in range(len(shapes)):
+                for j in range(i + 1, len(shapes)):
+                    (na, a), (nb, b) = shapes[i], shapes[j]
+                    if a.bounding_box().disjoint(b.bounding_box()):
+                        continue
+                    common = a & b
+                    vol = common.volume if common is not None else 0.0
+                    if vol > 0.01:
+                        issues.append(CheckIssue("error", key, f"пересечение {na} и {nb}: {vol:.2f} мм³ ({pos})"))
+        issues += _check_marking_visibility(project, la, cache)
+    except (BuildError, ProjectError) as e:
+        issues.append(CheckIssue("error", key, str(e)))
+    if write_snapshot and not any(i.level == "error" for i in issues):
+        hashes = {}
+        for inst in la.assembly.instances:
+            part = project.part(inst.part_id)
+            if not part.vendor and inst.pinned is None:
+                hashes[inst.part_id] = build_part(project, part, write=False).geom_hash
+        snap = {"checked": _now(), "interfaces": la.reads, "parts": hashes}
+        p = _snapshot_path(project, key)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(snap, ensure_ascii=False, indent=2), "utf-8")
+    return issues
+
+
+def _check_marking_visibility(project: Project, la: LoadedAssembly, cache: GeometryCache) -> list[CheckIssue]:
+    issues = []
+    travel = la.assembly.travel_corners()[0]
+    placed = []
+    for inst in la.assembly.instances:
+        shape = cache.get(inst.part_id, inst.pinned)
+        if shape is not None:
+            placed.append((inst, shape.moved(inst.location(travel)), inst.location(travel)))
+    for idx, (inst, shape, loc) in enumerate(placed):
+        part = project.part(inst.part_id)
+        if part.vendor:
+            continue
+        rev = project.revision(part.id, inst.pinned) if inst.pinned else project.latest(part.id)
+        mk = (rev.manifest.get("marking") if rev else None) or (part.marking or {}).get("chosen")
+        if not mk:
+            continue
+        origin = (loc * _pos_loc(mk["origin"])).position  # координаты надписи — в системе детали
+        normal = _rot(loc, Vector(*mk["normal"]))
+        others = [s for j, (_, s, _) in enumerate(placed) if j != idx]
+        share = _rays_blocked(origin, normal, others)
+        if share > 0.5:
+            issues.append(CheckIssue("warning", la.key,
+                                     f"маркировка {part.id} на грани {mk.get('face')} закрыта другими деталями "
+                                     f"({share:.0%} лучей); задайте marking.face в part.yaml"))
+    return issues
+
+
+def _pos_loc(xyz):
+    from build123d import Location
+    return Location(tuple(xyz))
+
+
+def _rot(loc, vec: Vector) -> Vector:
+    from build123d import Location
+    p0 = (loc * Location((0, 0, 0))).position
+    p1 = (loc * Location((vec.X, vec.Y, vec.Z))).position
+    return (p1 - p0).normalized()
+
+
+def check(project: Project, assembly: str | None = None) -> list[CheckIssue]:
+    issues: list[CheckIssue] = []
+    cache = GeometryCache(project)
+    if assembly is None:  # все детали собираются, интерфейсы находятся
+        for pid, part in project.parts().items():
+            if part.vendor:
+                continue
+            try:
+                build_part(project, part, write=False)
+            except (BuildError, ProjectError) as e:
+                issues.append(CheckIssue("error", pid, str(e)))
+        keys = list(project.assemblies())
+    else:
+        keys = [assembly]
+    for k in keys:
+        issues += check_assembly(project, k, cache)
+    return issues
+
+
+# =================================================================== bom ====
+
+def bom(project: Project, assembly: str | None = None) -> list[dict[str, Any]]:
+    counts: dict[tuple[str, str | None], int] = {}
+
+    def walk(key: str, mult: int, seen: tuple[str, ...]) -> None:
+        if key in seen:
+            raise ProjectError(f"Циклическое включение сборок: {' → '.join(seen + (key,))}")
+        la = load_assembly(project, key)
+        for inst in la.assembly.instances:
+            k = (inst.part_id, str(inst.pinned) if inst.pinned else None)
+            counts[k] = counts.get(k, 0) + inst.count * mult
+        for sub, n in la.assembly.subassemblies:
+            walk(sub, mult * n, seen + (key,))
+
+    if assembly:
+        walk(assembly, 1, ())
+    else:  # только верхние сборки, не входящие в другие
+        included = set()
+        for k in project.assemblies():
+            included |= {sub for sub, _ in load_assembly(project, k).assembly.subassemblies}
+        for k in project.assemblies():
+            if k not in included:
+                walk(k, 1, ())
+    rows = []
+    for (pid, pinned), qty in sorted(counts.items()):
+        part = project.part(pid)
+        if part.vendor:
+            rev_label, state = "—", "покупная"
+        elif pinned:
+            rev_label, state = pinned, STATUS_RU.get(project.rev_status(pid, Rev.parse(pinned)), "")
+        else:
+            latest = project.latest(pid)
+            rev_label = str(latest.rev) if latest else "не выпущена"
+            state = STATUS_RU.get(project.rev_status(pid, latest.rev), "") if latest else "черновик"
+        rows.append({
+            "part": pid, "label": part.pn.with_rev(Rev.parse(rev_label)) if rev_label.startswith("r") else pid,
+            "name": part.name, "rev": rev_label, "qty": qty, "tech": part.tech,
+            "material": part.material or "", "article": part.article or "", "seller": part.seller or "",
+            "status": state,
+        })
+    return rows
+
+
+# ========================================================= where/history ====
+
+def history(project: Project, part_id: str) -> list[dict[str, Any]]:
+    part = project.part(part_id)
+    inst = project.instances(part.id)
+    out = []
+    for r in project.revisions(part.id):
+        rec = inst.get(str(r.rev), {})
+        out.append({
+            "rev": str(r.rev), "label": r.manifest.get("label"), "created": r.manifest.get("created"),
+            "geom_hash": r.manifest.get("geom_hash"), "branch": r.manifest.get("branch"),
+            "alias_of": r.manifest.get("alias_of"), "status": rec.get("status", "released"),
+            "counts": {k: rec.get(k, 0) for k in ("ordered", "made", "installed", "removed")},
+            "interfaces": r.manifest.get("interfaces", {}),
+        })
+    return out
+
+
+def branches_meta(project: Project) -> dict[str, Any]:
+    return _load_yaml(project.root / ".cadv" / "branches.yaml")
+
+
+def where(project: Project, part_id: str) -> dict[str, Any]:
+    part = project.part(part_id)
+    used_in = []
+    for key in project.assemblies():
+        try:
+            la = load_assembly(project, key)
+        except (BuildError, ProjectError):
+            continue
+        for inst in la.assembly.instances:
+            if inst.part_id == part.id:
+                used_in.append({"assembly": key, "name": la.assembly.name, "qty": inst.count,
+                                "pinned": str(inst.pinned) if inst.pinned else None})
+    in_branches = {}
+    if gitutil.is_repo(project.root):
+        for br in gitutil.branches(project.root):
+            revs = gitutil.list_tree(project.root, br, f"releases/{part.id}")
+            revs = [r for r in revs if r.startswith("r")]
+            if revs:
+                in_branches[br] = sorted(revs)
+    meta = branches_meta(project)
+    hist = history(project, part.id)
+    for h in hist:
+        suffix = Rev.parse(h["rev"]).branch
+        if suffix:
+            h["branch_state"] = (meta.get(suffix) or {}).get("state", "open")
+    physical = [h for h in hist if h["counts"]["made"] or h["status"] in ("made", "installed")]
+    return {
+        "part": part.id, "name": part.name, "used_in": used_in, "branches": in_branches,
+        "revisions": hist, "physically_made": [h["rev"] for h in physical],
+        "status": part_status(project, part.id, build=False).to_json() if not part.vendor else None,
+    }
+
+
+# ======================================================== branch / merge ====
+
+def _save_branches(project: Project, data: dict[str, Any]) -> None:
+    _dump_yaml(project.root / ".cadv" / "branches.yaml", data)
+
+
+def branch_create(project: Project, name: str, goal: str = "") -> dict[str, Any]:
+    from .naming import branch_suffix
+    suffix = branch_suffix(name)
+    if project.branch() != project.main_branch:
+        raise ProjectError(f"Ветку создают от {project.main_branch}; сейчас {project.branch()}")
+    data = branches_meta(project)
+    if suffix in data:
+        raise ProjectError(f"Ветка {suffix} уже была ({data[suffix].get('state')})")
+    data[suffix] = {"git_branch": name, "goal": goal, "base": gitutil.head(project.root),
+                    "created": _now(), "state": "open"}
+    _save_branches(project, data)
+    gitutil.commit(project.root, [".cadv/branches.yaml"], f"cadv branch {name}: {goal}")
+    gitutil.git(project.root, "checkout", "-q", "-b", name)
+    return data[suffix]
+
+
+def branch_close(project: Project, name: str) -> dict[str, Any]:
+    from .naming import branch_suffix
+    suffix = branch_suffix(name)
+    if project.branch() != project.main_branch:
+        gitutil.git(project.root, "checkout", "-q", project.main_branch)
+    data = branches_meta(project)
+    rec = data.setdefault(suffix, {"git_branch": name})
+    rec.update({"state": "closed", "closed": _now()})
+    _save_branches(project, data)
+    gitutil.commit(project.root, [".cadv/branches.yaml"], f"cadv: ветка {name} закрыта без слияния")
+    return rec
+
+
+def merge(project: Project, name: str) -> dict[str, Any]:
+    """Слить ветку в main: перенумеровать ревизии r4-ветка → следующая свободная rN, пересобрать, проверить."""
+    from .naming import branch_suffix
+    suffix = branch_suffix(name)
+    if project.branch() != project.main_branch:
+        raise ProjectError(f"Сливать нужно, находясь в {project.main_branch}")
+    proc = gitutil.git(project.root, "merge", "--no-ff", "--no-edit", name, check=False)
+    conflicts = gitutil.git(project.root, "diff", "--name-only", "--diff-filter=U", check=False)
+    if conflicts:
+        raise ProjectError(f"Конфликт git при слиянии ({conflicts.replace(chr(10), ', ')}). "
+                           "Разрешите, закоммитьте и повторите cadv merge.")
+    del proc
+    project._parts = None
+    renumbered = []
+    tags = []
+    for pdir in sorted((project.root / "releases").iterdir()) if (project.root / "releases").exists() else []:
+        if not pdir.is_dir():
+            continue
+        branch_revs = [r for r in project.revisions(pdir.name) if r.rev.branch == suffix]
+        main_aliases = {r.manifest.get("alias_of") for r in project.revisions(pdir.name) if r.rev.branch is None}
+        for r in branch_revs:
+            if str(r.rev) in main_aliases:
+                continue
+            new = project.next_rev(pdir.name, None)
+            dst = project.releases_dir(pdir.name) / str(new)
+            shutil.copytree(r.path, dst)
+            m = dict(r.manifest)
+            m.update({"rev": str(new), "label": f"{pdir.name}.{new}", "alias_of": str(r.rev),
+                      "merged_from": name, "created": _now(),
+                      "note": f"маркировка на детали остаётся «{r.manifest.get('label')}»"})
+            (dst / "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), "utf-8")
+            inst = project.instances(pdir.name)
+            inst[str(new)] = dict(inst.get(str(r.rev), {"status": "released"}))
+            _dump_yaml(project._instances_path(pdir.name), inst)
+            renumbered.append({"part": pdir.name, "from": str(r.rev), "to": str(new)})
+            tags.append((f"{pdir.name}/{new}", f"{pdir.name}.{new} = {r.rev}"))
+    data = branches_meta(project)
+    data.setdefault(suffix, {"git_branch": name}).update({"state": "merged", "merged": _now()})
+    _save_branches(project, data)
+    gitutil.commit(project.root, ["releases", ".cadv/branches.yaml"], f"cadv merge {name}: перенумерация ревизий")
+    for t, msg in tags:
+        gitutil.tag(project.root, t, msg)
+    # после слияния — обязательная пересборка и проверка: текст сливается, геометрия может пересечься
+    issues = check(project)
+    return {"renumbered": renumbered, "issues": [i.to_json() for i in issues]}
+
+
+def measure(project: Project, ref: str, value: Any) -> dict[str, Any]:
+    old, new = project.set_measured(ref, value)
+    affected = []
+    for pid, part in project.parts().items():
+        latest = project.latest(pid) if not part.vendor else None
+        if latest and ref in latest.manifest.get("interfaces", {}) and stale_interfaces(project, latest):
+            affected.append(latest.label)
+    return {"interface": ref, "old": old, "new": new, "stale": affected}
+
+
+def to_jsonable(obj: Any) -> Any:
+    if hasattr(obj, "to_json"):
+        return obj.to_json()
+    if isinstance(obj, dict):
+        return {k: to_jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [to_jsonable(v) for v in obj]
+    if isinstance(obj, Path):
+        return str(obj)
+    return obj
+
+
+__all__ = [
+    "status", "part_status", "release", "diff", "check", "bom", "where", "history",
+    "branch_create", "branch_close", "merge", "measure", "STATE_RU",
+]
