@@ -97,14 +97,15 @@ def text_sketch(text: str, height: float, font: str | None = None):
     return Text(text, font_size=height, **kw)
 
 
-def _find_spots(local_face: Face, w: float, h: float, limit: int = 400):
-    """Центры прямоугольников w×h, целиком лежащих на грани (с отступом); от центра грани наружу."""
+def _find_spots(local_face: Face, w: float, h: float, limit: int = 400, step: float = 2.0):
+    """Центры прямоугольников w×h, целиком лежащих на грани (с отступом); от центра грани наружу.
+    step — шаг сетки; крупный шаг покрывает всю грань малым числом мест (для поиска видимого)."""
     bb = local_face.bounding_box()
     if bb.size.X < w or bb.size.Y < h:
         return
     cx0, cy0 = (bb.min.X + bb.max.X) / 2, (bb.min.Y + bb.max.Y) / 2
-    xs_n = max(1, int((bb.size.X - w) / 2.0))
-    ys_n = max(1, int((bb.size.Y - h) / 2.0))
+    xs_n = max(1, int((bb.size.X - w) / step))
+    ys_n = max(1, int((bb.size.Y - h) / step))
     xs = [bb.min.X + w / 2 + i * (bb.size.X - w) / xs_n for i in range(xs_n + 1)]
     ys = [bb.min.Y + h / 2 + j * (bb.size.Y - h) / ys_n for j in range(ys_n + 1)]
     candidates = sorted(((x, y) for x in xs for y in ys), key=lambda p: (p[0] - cx0) ** 2 + (p[1] - cy0) ** 2)
@@ -121,10 +122,11 @@ def _find_spot(local_face: Face, w: float, h: float) -> tuple[float, float] | No
     return next(_find_spots(local_face, w, h), None)
 
 
-VISIBLE_MAX = 0.2  # доля закрытых лучей, при которой надпись ещё считается видимой (1 косой луч из 5)
+VISIBLE_MAX = 0.2  # видима: луч по нормали свободен, закрыт максимум один косой из 4 (1/6)
 
 
-def rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: float = 100.0) -> float:
+def rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: float = 100.0,
+                 only_normal: bool = False) -> float:
     """Доля лучей (по нормали и под ±30° в 4 стороны), упирающихся в другие детали ближе reach."""
     import math
 
@@ -133,10 +135,10 @@ def rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: flo
     u = n.cross(t).normalized()
     v = n.cross(u).normalized()
     tan30 = math.tan(math.radians(30))
-    dirs = [n] + [(n + d * tan30).normalized() for d in (u, -u, v, -v)]
+    dirs = [n] if only_normal else [n] + [(n + d * tan30).normalized() for d in (u, -u, v, -v)]
     start = origin + n * 0.3
-    blocked = 0
-    for d in dirs:
+    blocked = 0.0
+    for k, d in enumerate(dirs):
         ray = Edge.make_line(start, start + d * reach)
         rbb = ray.bounding_box()
         for o in others:
@@ -144,9 +146,9 @@ def rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: flo
                 continue
             inter = ray & o
             if inter is not None and len(inter.edges()) + len(inter.vertices()) > 0:
-                blocked += 1
+                blocked += 2 if k == 0 else 1  # луч по нормали весит вдвое: прямо над надписью — закрыто
                 break
-    return blocked / len(dirs)
+    return blocked / (len(dirs) + 1) if not only_normal else blocked / 2
 
 
 def _score(n: Vector, tech: str, area: float) -> tuple[float, float]:
@@ -219,7 +221,9 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
             pref, area = _score(n, tech, f.area)
             for angle, (rw, rh) in ((0.0, (w, h)), (90.0, (h, w))):
                 tried = 0
-                for spot in _find_spots(local, rw, rh):
+                # с соседями — крупная сетка по всей грани: центр часто закрыт, а край виден
+                step = max(4.0, min(rw, rh)) if others else 2.0
+                for spot in _find_spots(local, rw, rh, step=step):
                     pl = Placement(i, (n.X, n.Y, n.Z), plane, spot, height, text, angle,
                                    qr_url=qr_url, qr_size=qs, text_w=tb.size.X)
                     if others:
@@ -228,9 +232,16 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
                             pl.hidden = 1.0
                         else:
                             tried += 1
-                            if tried > 40:
+                            if tried > 60:
                                 break
                             pl.hidden = max(rays_blocked(pl.location.position, n, st) for st in sets)
+                            if pl.hidden <= max_hidden:  # и концы надписи: через окно виден только центр
+                                hx, hy = (rw / 2 - MARGIN, 0) if angle == 0 else (0, rh / 2 - MARGIN)
+                                for k in (-1, 1):
+                                    end = (plane.location * Pos(spot[0] + k * hx, spot[1] + k * hy, 0)).position
+                                    if any(rays_blocked(end, n, st, only_normal=True) for st in sets):
+                                        pl.hidden = max(pl.hidden, 1 / 3)
+                                        break
                     # частично видимая грань «к оператору» лучше полностью видимого торца
                     score = (round(pref - 2 * pl.hidden, 2), area, -angle)
                     if pl.hidden <= max_hidden:
