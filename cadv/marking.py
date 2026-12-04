@@ -51,6 +51,9 @@ class Placement:
     text: str
     angle: float = 0.0  # поворот надписи в плоскости грани (0 или 90°)
     hidden: float = 0.0  # доля лучей, упёршихся в соседние детали сборки
+    qr_url: str | None = None  # QR справа от номера: ссылка на страницу ревизии
+    qr_size: float = 0.0
+    text_w: float = 0.0
 
     @property
     def location(self):
@@ -66,6 +69,7 @@ class Placement:
             "angle": self.angle,
             "text": self.text,
             "hidden": round(self.hidden, 2),
+            "qr": {"url": self.qr_url, "size": round(self.qr_size, 2)} if self.qr_url else None,
         }
 
 
@@ -150,7 +154,8 @@ def _score(n: Vector, tech: str, area: float) -> tuple[float, float]:
 
 
 def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | None = None,
-                     neighbours: list[Shape] | list[list[Shape]] | None = None) -> Placement:
+                     neighbours: list[Shape] | list[list[Shape]] | None = None,
+                     qr_url: str | None = None) -> Placement:
     """Грань и место надписи. neighbours — соседние детали сборки в системе этой детали
     (или несколько наборов — по одному на каждый экземпляр детали в сборках): место надписи
     не должно касаться их (зазор < 0,5 мм), и лучи из него не должны в них упираться
@@ -187,7 +192,9 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
     for height in heights:
         sk = text_sketch(text, height, cfg.get("font"))
         tb = sk.bounding_box()
-        w, h = tb.size.X + 2 * MARGIN, tb.size.Y + 2 * MARGIN
+        qs = qr_size_for(qr_url) if qr_url else 0.0
+        w = tb.size.X + 2 * MARGIN + (QR_GAP + qs if qr_url else 0)
+        h = max(tb.size.Y, qs) + 2 * MARGIN
         best: tuple[tuple, Placement] | None = None
         for i, f in enumerate(faces):
             if f.geom_type != GeomType.PLANE:
@@ -203,7 +210,8 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
             for angle, (rw, rh) in ((0.0, (w, h)), (90.0, (h, w))):
                 tried = 0
                 for spot in _find_spots(local, rw, rh):
-                    pl = Placement(i, (n.X, n.Y, n.Z), plane, spot, height, text, angle)
+                    pl = Placement(i, (n.X, n.Y, n.Z), plane, spot, height, text, angle,
+                                   qr_url=qr_url, qr_size=qs, text_w=tb.size.X)
                     if others:
                         region = plane.location * Pos(spot[0], spot[1], 0) * Rectangle(rw, rh)
                         if contact(region):
@@ -229,6 +237,55 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
     raise MarkingError(f"Нет плоской грани, куда помещается надпись «{text}» (высота от {d['min_height']} мм)")
 
 
+QR_GAP = 3.0
+QR_MODULE = 0.6  # мм на модуль: меньше лазер и сопло 0,4 мм не держат
+
+
+def qr_matrix(url: str) -> list[list[bool]]:
+    import segno
+
+    q = segno.make(url, error="l", micro=False)
+    return [[bool(v) for v in row] for row in q.matrix]
+
+
+def qr_size_for(url: str, min_size: float = 12.0) -> float:
+    return max(min_size, len(qr_matrix(url)) * QR_MODULE)
+
+
+def qr_face(url: str, size: float):
+    """QR как набор граней, центр в начале координат: тёмные модули, слитые по строкам."""
+    m = qr_matrix(url)
+    n = len(m)
+    px = size / n
+    faces = []
+    for r, row in enumerate(m):
+        c = 0
+        while c < n:
+            if row[c]:
+                c0 = c
+                while c < n and row[c]:
+                    c += 1
+                w = (c - c0) * px
+                faces.append(Pos(-size / 2 + c0 * px + w / 2, size / 2 - (r + 0.5) * px) * Rectangle(w, px))
+            else:
+                c += 1
+    out = faces[0]
+    for f in faces[1:]:
+        out = out + f
+    return out
+
+
+def marking_sketch(placement: Placement, font: str | None = None):
+    """Надпись (и QR, если есть) уже на месте: грани в системе детали."""
+    sk = text_sketch(placement.text, placement.height, font)
+    if not placement.qr_url:
+        return placement.location * sk
+    shift = (placement.qr_size + QR_GAP) / 2
+    out = placement.location * Pos(-shift, 0) * sk
+    qr = placement.location * Pos((placement.text_w + QR_GAP) / 2, 0) * qr_face(placement.qr_url, placement.qr_size)
+    return out + qr
+
+
 def apply_marking(shape: Shape, placement: Placement, tech: str, cfg: dict[str, Any] | None = None) -> Shape:
     """Нанести надпись на 3D-деталь (фрезер, печать). Для лазера возвращает форму без изменений."""
     cfg = cfg or {}
@@ -236,7 +293,7 @@ def apply_marking(shape: Shape, placement: Placement, tech: str, cfg: dict[str, 
         return shape
     depth = float(cfg.get("depth", DEFAULTS[tech]["depth"]))
     mode = cfg.get("mode", "engrave")
-    sk = placement.location * text_sketch(placement.text, placement.height, cfg.get("font"))
+    sk = marking_sketch(placement, cfg.get("font"))
     if mode == "emboss":
         return shape + extrude(sk, amount=depth)
     return shape - extrude(sk, amount=-depth)
@@ -265,7 +322,7 @@ def export_laser_dxf(shape: Shape, placement: Placement | None, path: str,
     dxf.add_shape(profile.edges(), layer="CUT")
     if placement is not None:
         # надпись в координатах той же плоскости листа
-        world = placement.location * text_sketch(placement.text, placement.height, cfg.get("font"))
+        world = marking_sketch(placement, cfg.get("font"))
         local = plane.to_local_coords(world)
         dxf.add_shape(local.edges(), layer="ENGRAVE")
     dxf.write(path)
