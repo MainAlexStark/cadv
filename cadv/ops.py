@@ -17,12 +17,12 @@ from build123d import Edge, Shape, Vector, export_step, export_stl, import_step
 
 from . import __version__, gitutil
 from .build import (
-    BuildError, BuildResult, GeometryCache, LoadedAssembly, assembly_shapes, build_part, load_assembly,
+    BuildError, BuildResult, GeometryCache, LoadedAssembly, build_part, load_assembly,
 )
 from .interfaces import canonical, effective_value
 from .marking import (
     MarkingError, Placement, apply_marking, choose_placement, export_laser_dxf, laser_profile,
-    _dir_name,
+    rays_blocked, _dir_name,
 )
 from .naming import Rev, marking_text
 from .project import STATUS_RU, Project, ProjectError, Revision, _dump_yaml, _load_yaml
@@ -164,6 +164,38 @@ def status(project: Project, build: bool = True) -> dict[str, Any]:
 
 # =============================================================== release ====
 
+def assembly_neighbours(project: Project, part_id: str) -> tuple[list[str], list[list[Shape]]]:
+    """Соседи каждого экземпляра детали во всех сборках (во всех крайних положениях ходов),
+    в системе координат самой детали — для выбора грани маркировки, видимой везде."""
+    cache = GeometryCache(project)
+    used: list[str] = []
+    sets: list[list[Shape]] = []
+    for key in project.assemblies():
+        try:
+            la = load_assembly(project, key)
+        except (BuildError, ProjectError):
+            continue
+        mine = [i for i in la.assembly.instances if i.part_id == part_id]
+        if not mine:
+            continue
+        used.append(key)
+        for inst in mine:
+            st: list[Shape] = []
+            for travel in la.assembly.travel_corners():
+                inv = inst.location(travel).inverse()
+                for other in la.assembly.instances:
+                    if other is inst:
+                        continue
+                    try:
+                        shape = cache.get(other.part_id, other.pinned)
+                    except (BuildError, ProjectError):
+                        continue
+                    if shape is not None:
+                        st.append(shape.moved(other.location(travel)).moved(inv))
+            sets.append(st)
+    return used, sets
+
+
 @dataclass
 class ReleaseResult:
     part_id: str
@@ -175,7 +207,7 @@ class ReleaseResult:
 
 
 def release(project: Project, part_id: str, force: bool = False, commit: bool = True,
-            marking: bool = True) -> ReleaseResult:
+            marking: bool = True, use_assemblies: bool = True) -> ReleaseResult:
     part = project.part(part_id)
     if part.vendor:
         raise ProjectError(f"{part.id} покупная: ревизий нет, внесите замеры (cadv measure)")
@@ -210,13 +242,14 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
     files["model_raw.step"] = "геометрия без маркировки"
 
     placement: Placement | None = None
-    cfg = dict(part.marking or {})
+    cfg = {k: v for k, v in (part.marking or {}).items() if k != "chosen"}
     if marking and cfg.get("enabled", True):
         if part.tech == "laser" and cfg.get("face", "auto") == "auto":
             plane, _ = laser_profile(res.shape)
             cfg["face"] = _dir_name(plane.z_dir)
+        asm_keys, neighbours = assembly_neighbours(project, part.id) if use_assemblies else ([], [])
         try:
-            placement = choose_placement(res.shape, text, part.tech, cfg)
+            placement = choose_placement(res.shape, text, part.tech, cfg, neighbours)
         except MarkingError as e:
             shutil.rmtree(out)
             raise ProjectError(f"{part.id}: {e}. Задайте marking.face/height в part.yaml или enabled: false") from e
@@ -266,11 +299,18 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
     if commit and gitutil.is_repo(project.root):
         rel = lambda p: str(p.relative_to(project.root))  # noqa: E731
         sources = project.interface_sources()
-        deps = {rel(project.part(sources[r.split(".")[0]].part_id).path) for r in res.reads}
+        deps = set()
+        for r in res.reads:
+            pid = sources[r.split(".")[0]].part_id
+            deps.add("project.yaml" if pid == project.code else rel(project.part(pid).path))
         gitutil.commit(project.root, [rel(part.path), rel(project.releases_dir(part.id)), *sorted(deps)],
                        f"cadv release {manifest['label']}")
         gitutil.tag(project.root, f"{part.id}/{rev}", f"{manifest['label']} {part.name}")
-    return ReleaseResult(part.id, rev, True, f"Выпущена {manifest['label']} (хэш {res.geom_hash})", out, manifest)
+    msg = f"Выпущена {manifest['label']} (хэш {res.geom_hash})"
+    if placement and placement.hidden > 0.5:
+        msg += (f"\n  ! в сборке нет видимой грани под надпись: лучшая закрыта на {placement.hidden:.0%} "
+                "(задайте marking.face в part.yaml)")
+    return ReleaseResult(part.id, rev, True, msg, out, manifest)
 
 
 # ================================================================== diff ====
@@ -351,29 +391,6 @@ class CheckIssue:
         return {"level": self.level, "where": self.where, "message": self.message}
 
 
-def _rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: float = 100.0) -> float:
-    """Доля лучей (по нормали и под ±30° в 4 стороны), упирающихся в другие детали ближе reach."""
-    n = normal.normalized()
-    t = Vector(1, 0, 0) if abs(n.X) < 0.9 else Vector(0, 1, 0)
-    u = n.cross(t).normalized()
-    v = n.cross(u).normalized()
-    import math
-    tan30 = math.tan(math.radians(30))
-    dirs = [n] + [(n + d * tan30).normalized() for d in (u, -u, v, -v)]
-    start = origin + n * 0.3
-    blocked = 0
-    for d in dirs:
-        ray = Edge.make_line(start, start + d * reach)
-        for o in others:
-            if ray.bounding_box().disjoint(o.bounding_box()):
-                continue
-            inter = ray & o
-            if inter is not None and len(inter.edges()) + len(inter.vertices()) > 0:
-                blocked += 1
-                break
-    return blocked / len(dirs)
-
-
 def check_assembly(project: Project, key: str, cache: GeometryCache | None = None,
                    write_snapshot: bool = True) -> list[CheckIssue]:
     issues: list[CheckIssue] = []
@@ -384,17 +401,28 @@ def check_assembly(project: Project, key: str, cache: GeometryCache | None = Non
     cache = cache or GeometryCache(project)
     try:
         corners = la.assembly.travel_corners()
+        def allowed(ia, ib, vol):
+            keys_a, keys_b = {ia.part_id, ia.name}, {ib.part_id, ib.name}
+            for a, b, vmax, _why in la.assembly.allowed:
+                if ((a in keys_a and b in keys_b) or (a in keys_b and b in keys_a)) and vol <= vmax:
+                    return True
+            return False
+
         for travel in corners:
-            shapes = assembly_shapes(project, la, travel, cache)
+            placed = []
+            for inst in la.assembly.instances:
+                shape = cache.get(inst.part_id, inst.pinned)
+                if shape is not None:
+                    placed.append((inst, inst.name or inst.part_id, shape.moved(inst.location(travel))))
             pos = ", ".join(f"{k}={v}" for k, v in travel.items()) or "положение по умолчанию"
-            for i in range(len(shapes)):
-                for j in range(i + 1, len(shapes)):
-                    (na, a), (nb, b) = shapes[i], shapes[j]
+            for i in range(len(placed)):
+                for j in range(i + 1, len(placed)):
+                    (ia, na, a), (ib, nb, b) = placed[i], placed[j]
                     if a.bounding_box().disjoint(b.bounding_box()):
                         continue
                     common = a & b
                     vol = common.volume if common is not None else 0.0
-                    if vol > 0.01:
+                    if vol > 0.01 and not allowed(ia, ib, vol):
                         issues.append(CheckIssue("error", key, f"пересечение {na} и {nb}: {vol:.2f} мм³ ({pos})"))
         issues += _check_marking_visibility(project, la, cache)
     except (BuildError, ProjectError) as e:
@@ -413,28 +441,35 @@ def check_assembly(project: Project, key: str, cache: GeometryCache | None = Non
 
 
 def _check_marking_visibility(project: Project, la: LoadedAssembly, cache: GeometryCache) -> list[CheckIssue]:
+    """Видна ли надпись каждого экземпляра во всех крайних положениях ходов."""
     issues = []
-    travel = la.assembly.travel_corners()[0]
-    placed = []
-    for inst in la.assembly.instances:
-        shape = cache.get(inst.part_id, inst.pinned)
-        if shape is not None:
-            placed.append((inst, shape.moved(inst.location(travel)), inst.location(travel)))
-    for idx, (inst, shape, loc) in enumerate(placed):
-        part = project.part(inst.part_id)
-        if part.vendor:
-            continue
-        rev = project.revision(part.id, inst.pinned) if inst.pinned else project.latest(part.id)
-        mk = (rev.manifest.get("marking") if rev else None) or (part.marking or {}).get("chosen")
-        if not mk:
-            continue
-        origin = (loc * _pos_loc(mk["origin"])).position  # координаты надписи — в системе детали
-        normal = _rot(loc, Vector(*mk["normal"]))
-        others = [s for j, (_, s, _) in enumerate(placed) if j != idx]
-        share = _rays_blocked(origin, normal, others)
+    worst: dict[int, float] = {}
+    for travel in la.assembly.travel_corners():
+        placed = []
+        for idx, inst in enumerate(la.assembly.instances):
+            shape = cache.get(inst.part_id, inst.pinned)
+            if shape is not None:
+                placed.append((idx, inst, shape.moved(inst.location(travel)), inst.location(travel)))
+        for idx, inst, _shape, loc in placed:
+            part = project.part(inst.part_id)
+            if part.vendor:
+                continue
+            rev = project.revision(part.id, inst.pinned) if inst.pinned else project.latest(part.id)
+            mk = (rev.manifest.get("marking") if rev else None) or (part.marking or {}).get("chosen")
+            if not mk:
+                continue
+            origin = (loc * _pos_loc(mk["origin"])).position  # координаты надписи — в системе детали
+            normal = _rot(loc, Vector(*mk["normal"]))
+            others = [s for j, _i, s, _l in placed if j != idx]
+            worst[idx] = max(worst.get(idx, 0.0), rays_blocked(origin, normal, others))
+    for idx, share in worst.items():
         if share > 0.5:
+            inst = la.assembly.instances[idx]
+            part = project.part(inst.part_id)
+            mk = (project.latest(part.id).manifest.get("marking") if project.latest(part.id) else None) or {}
+            label = part.id + (f" ({inst.name})" if inst.name else "")
             issues.append(CheckIssue("warning", la.key,
-                                     f"маркировка {part.id} на грани {mk.get('face')} закрыта другими деталями "
+                                     f"маркировка {label} на грани {mk.get('face')} закрыта другими деталями "
                                      f"({share:.0%} лучей); задайте marking.face в part.yaml"))
     return issues
 
@@ -480,6 +515,8 @@ def bom(project: Project, assembly: str | None = None) -> list[dict[str, Any]]:
             raise ProjectError(f"Циклическое включение сборок: {' → '.join(seen + (key,))}")
         la = load_assembly(project, key)
         for inst in la.assembly.instances:
+            if not inst.bom:
+                continue
             k = (inst.part_id, str(inst.pinned) if inst.pinned else None)
             counts[k] = counts.get(k, 0) + inst.count * mult
         for sub, n in la.assembly.subassemblies:

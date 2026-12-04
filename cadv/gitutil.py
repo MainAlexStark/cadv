@@ -24,7 +24,8 @@ def is_repo(root: Path) -> bool:
 
 
 def current_branch(root: Path) -> str:
-    return git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    # symbolic-ref работает и в репозитории без коммитов
+    return git(root, "symbolic-ref", "--short", "-q", "HEAD", check=False) or git(root, "rev-parse", "--abbrev-ref", "HEAD")
 
 
 def head(root: Path) -> str | None:

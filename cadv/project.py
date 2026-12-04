@@ -302,8 +302,12 @@ class Project:
         raise ProjectError(f"Нет детали {ref!r}")
 
     def interface_sources(self) -> dict[str, InterfaceSource]:
-        """Источники для iface(): покупные — по имени папки и по номеру, свои — по номеру."""
+        """Источники для iface(): покупные — по имени папки и по номеру, свои — по номеру,
+        общие размеры компоновки — по коду проекта (``iface("FRZ.portal_y")``, раздел interfaces в project.yaml)."""
         out: dict[str, InterfaceSource] = {}
+        layout = self.config.get("interfaces") or {}
+        if layout:
+            out[self.code] = InterfaceSource(key=self.code, part_id=self.code, values=layout)
         for p in self.parts().values():
             src = InterfaceSource(key=p.key or p.id, part_id=p.id, values=p.interfaces)
             out[p.id] = src
@@ -320,9 +324,11 @@ class Project:
     def set_measured(self, ref: str, value: Any) -> tuple[Any, Any]:
         """Внести замер интерфейса покупной детали: ``HM12.axis_height``."""
         key, name = ref.split(".", 1)
-        part = self.part(key)
-        fname = "interface.yaml" if part.vendor else "part.yaml"
-        path = part.path / fname
+        if key == self.code:
+            path = self.root / PROJECT_FILE
+        else:
+            part = self.part(key)
+            path = part.path / ("interface.yaml" if part.vendor else "part.yaml")
         data = _load_yaml(path)
         ifs = data.setdefault("interfaces", {})
         if name not in ifs:
@@ -335,6 +341,8 @@ class Project:
             ifs[name] = {"catalog": raw, "measured": value}
         _dump_yaml(path, data)
         self._parts = None
+        if key == self.code:
+            self.config = data
         return old, value
 
     # ---- выпуски -----------------------------------------------------------
