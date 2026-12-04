@@ -13,7 +13,9 @@ def test_release_and_no_bump_on_refactor(frezer):
     r1 = ops.release(frezer, "FRZ-Z-01")
     assert r1.created and str(r1.rev) == "r1"
     m = json.loads((r1.path / "manifest.json").read_text())
-    assert m["label"] == "FRZ-Z-01.r1" and m["marking"]["text"] == "FRZ-Z-01 r1" and m["marking"]["face"] == "+Z"
+    assert m["label"] == "FRZ-Z-01.r1" and m["marking"]["text"] == "FRZ-Z-01 r1"
+    # верх плиты в сборке axis_z закрыт корпусом гайки, едущим по ходу z → надпись уходит на переднюю грань
+    assert m["marking"]["face"] == "-Y" and m["marking"]["hidden"] <= 0.5
     assert "FRZ-Z-01/r1" in git(frezer.root, "tag")
     # гравировка сняла материал, а «сырая» модель — нет
     raw = import_step(str(r1.path / "model_raw.step"))
@@ -88,7 +90,8 @@ def test_check_collision_and_snapshot(frezer):
 
 
 def test_marking_visibility_warning(frezer):
-    ops.release(frezer, "FRZ-Z-01")  # надпись сверху (+Z) по центру
+    r = ops.release(frezer, "FRZ-Z-01", use_assemblies=False)  # без учёта сборок: сверху (+Z) по центру
+    assert r.manifest["marking"]["face"] == "+Z"
     write(frezer.root / "assemblies" / "cover.py",
           "from build123d import Pos\nfrom cadv import Assembly\n"
           "assembly = Assembly('Крышка')\n"
@@ -98,12 +101,29 @@ def test_marking_visibility_warning(frezer):
     assert any(i.level == "warning" and "маркировка FRZ-Z-01" in i.message for i in issues)
 
 
+def test_release_avoids_covered_face(frezer):
+    """Деталь накрыта сверху в сборке: release выбирает видимую грань."""
+    write(frezer.root / "assemblies" / "cover.py",
+          "from build123d import Pos\nfrom cadv import Assembly\n"
+          "assembly = Assembly('Крышка')\n"
+          "assembly.add('FRZ-Z-01')\n"
+          "assembly.add('FRZ-X-01', loc=Pos(0, 0, 30))\n")
+    r = ops.release(Project(frezer.root), "FRZ-Z-01")
+    assert r.manifest["marking"]["face"] != "+Z" and r.manifest["marking"]["hidden"] <= 0.5
+    assert not any("маркировка" in i.message for i in ops.check(Project(frezer.root), "cover"))
+
+
 def test_bom(frezer):
     ops.release(frezer, "FRZ-Z-01")
     rows = {r["part"]: r for r in ops.bom(frezer)}
     assert rows["FRZ-Z-01"]["qty"] == 1 and rows["FRZ-Z-01"]["rev"] == "r1"
     assert rows["FRZ-Z-02"]["rev"] == "не выпущена"
     assert rows["FRZ-Z-P01"]["article"] == "HM12-SFU1605"
+    # bom=False: деталь видна проверкам, но в спецификацию не идёт
+    asm = frezer.root / "assemblies" / "axis_z.py"
+    write(asm, asm.read_text() + 'assembly.add("FRZ-X-01", bom=False)\n')
+    rows = {r["part"]: r for r in ops.bom(Project(frezer.root))}
+    assert rows["FRZ-X-01"]["qty"] == 1
 
 
 def test_branch_merge_renumbers(frezer):
@@ -133,6 +153,21 @@ def test_branch_close(frezer):
     ops.branch_close(Project(frezer.root), "alt")
     p = Project(frezer.root)
     assert p.branch() == "main" and ops.branches_meta(p)["alt"]["state"] == "closed"
+
+
+def test_project_interfaces(frezer):
+    """Общие размеры компоновки: iface("FRZ.имя") из project.yaml, замер помечает зависимых."""
+    import yaml as _y
+    cfg = _y.safe_load((frezer.root / "project.yaml").read_text())
+    cfg["interfaces"] = {"wall": 6}
+    (frezer.root / "project.yaml").write_text(_y.safe_dump(cfg, allow_unicode=True))
+    script = frezer.root / "parts" / "FRZ-Z-02" / "part.py"
+    write(script, script.read_text().replace("wall = 6", 'wall = iface("FRZ.wall")'))
+    p = Project(frezer.root)
+    r = ops.release(p, "FRZ-Z-02")
+    assert r.manifest["interfaces"]["FRZ.wall"] == 6
+    res = ops.measure(Project(frezer.root), "FRZ.wall", 7)
+    assert res["stale"] == ["FRZ-Z-02.r1"]
 
 
 def test_instances(frezer):

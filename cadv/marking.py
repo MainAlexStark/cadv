@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from build123d import (
-    Axis, Face, GeomType, Plane, Pos, Rectangle, Shape, Text, Vector, extrude,
+    Axis, Edge, Face, GeomType, Plane, Pos, Rectangle, Rot, Shape, Text, Vector, extrude,
 )
 
 DEFAULTS = {
@@ -49,10 +49,12 @@ class Placement:
     center: tuple[float, float]  # в координатах плоскости
     height: float
     text: str
+    angle: float = 0.0  # поворот надписи в плоскости грани (0 или 90°)
+    hidden: float = 0.0  # доля лучей, упёршихся в соседние детали сборки
 
     @property
     def location(self):
-        return self.plane.location * Pos(self.center[0], self.center[1], 0)
+        return self.plane.location * Pos(self.center[0], self.center[1], 0) * Rot(0, 0, self.angle)
 
     def to_json(self) -> dict[str, Any]:
         o = self.location.position
@@ -61,7 +63,9 @@ class Placement:
             "normal": [round(v, 3) for v in self.normal],
             "origin": [round(o.X, 2), round(o.Y, 2), round(o.Z, 2)],
             "height": self.height,
+            "angle": self.angle,
             "text": self.text,
+            "hidden": round(self.hidden, 2),
         }
 
 
@@ -85,11 +89,11 @@ def text_sketch(text: str, height: float, font: str | None = None):
     return Text(text, font_size=height, **kw)
 
 
-def _find_spot(local_face: Face, w: float, h: float) -> tuple[float, float] | None:
-    """Центр прямоугольника w×h, целиком лежащего на грани; ближайший к центру грани."""
+def _find_spots(local_face: Face, w: float, h: float, limit: int = 400):
+    """Центры прямоугольников w×h, целиком лежащих на грани (с отступом); от центра грани наружу."""
     bb = local_face.bounding_box()
     if bb.size.X < w or bb.size.Y < h:
-        return None
+        return
     cx0, cy0 = (bb.min.X + bb.max.X) / 2, (bb.min.Y + bb.max.Y) / 2
     xs_n = max(1, int((bb.size.X - w) / 2.0))
     ys_n = max(1, int((bb.size.Y - h) / 2.0))
@@ -97,13 +101,41 @@ def _find_spot(local_face: Face, w: float, h: float) -> tuple[float, float] | No
     ys = [bb.min.Y + h / 2 + j * (bb.size.Y - h) / ys_n for j in range(ys_n + 1)]
     candidates = sorted(((x, y) for x in xs for y in ys), key=lambda p: (p[0] - cx0) ** 2 + (p[1] - cy0) ** 2)
     target = w * h
-    for x, y in candidates[:400]:
+    for x, y in candidates[:limit]:
         rect = Pos(x, y) * Rectangle(w, h)
         inter = local_face & rect
         area = sum(f.area for f in inter.faces()) if inter else 0.0
         if area >= target * 0.999:
-            return (x, y)
-    return None
+            yield (x, y)
+
+
+def _find_spot(local_face: Face, w: float, h: float) -> tuple[float, float] | None:
+    return next(_find_spots(local_face, w, h), None)
+
+
+def rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: float = 100.0) -> float:
+    """Доля лучей (по нормали и под ±30° в 4 стороны), упирающихся в другие детали ближе reach."""
+    import math
+
+    n = normal.normalized()
+    t = Vector(1, 0, 0) if abs(n.X) < 0.9 else Vector(0, 1, 0)
+    u = n.cross(t).normalized()
+    v = n.cross(u).normalized()
+    tan30 = math.tan(math.radians(30))
+    dirs = [n] + [(n + d * tan30).normalized() for d in (u, -u, v, -v)]
+    start = origin + n * 0.3
+    blocked = 0
+    for d in dirs:
+        ray = Edge.make_line(start, start + d * reach)
+        rbb = ray.bounding_box()
+        for o in others:
+            if rbb.disjoint(o.bounding_box()):
+                continue
+            inter = ray & o
+            if inter is not None and len(inter.edges()) + len(inter.vertices()) > 0:
+                blocked += 1
+                break
+    return blocked / len(dirs)
 
 
 def _score(n: Vector, tech: str, area: float) -> tuple[float, float]:
@@ -118,45 +150,82 @@ def _score(n: Vector, tech: str, area: float) -> tuple[float, float]:
 
 
 def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | None = None,
-                     neighbours: list[Shape] | None = None) -> Placement:
+                     neighbours: list[Shape] | list[list[Shape]] | None = None) -> Placement:
+    """Грань и место надписи. neighbours — соседние детали сборки в системе этой детали
+    (или несколько наборов — по одному на каждый экземпляр детали в сборках): место надписи
+    не должно касаться их (зазор < 0,5 мм), и лучи из него не должны в них упираться
+    ни в одном из экземпляров."""
     cfg = cfg or {}
     d = DEFAULTS.get(tech)
     if d is None:
         raise MarkingError(f"Маркировка для технологии {tech!r} не наносится")
     want = cfg.get("face", "auto")
+    if want != "auto" and want not in FACE_DIRS:
+        raise MarkingError(f"marking.face: {want!r}; допустимо auto, {', '.join(FACE_DIRS)}")
     heights = [float(cfg.get("height", d["height"]))]
     while heights[-1] - 1 >= d["min_height"]:
         heights.append(heights[-1] - 1)
+    sets: list[list[Shape]] = []
+    if neighbours:
+        sets = neighbours if isinstance(neighbours[0], list) else [neighbours]  # type: ignore[list-item]
+    others = [o for st in sets for o in st]
+
+    def contact(region: Face) -> bool:
+        rb = region.bounding_box()
+        for o in others:
+            ob = o.bounding_box()
+            if rb.min.X - CONTACT_GAP > ob.max.X or ob.min.X - CONTACT_GAP > rb.max.X or \
+               rb.min.Y - CONTACT_GAP > ob.max.Y or ob.min.Y - CONTACT_GAP > rb.max.Y or \
+               rb.min.Z - CONTACT_GAP > ob.max.Z or ob.min.Z - CONTACT_GAP > rb.max.Z:
+                continue
+            if region.distance_to(o) < CONTACT_GAP:
+                return True
+        return False
 
     faces = list(shape.faces())
+    fallback: tuple[tuple, Placement] | None = None
     for height in heights:
         sk = text_sketch(text, height, cfg.get("font"))
         tb = sk.bounding_box()
         w, h = tb.size.X + 2 * MARGIN, tb.size.Y + 2 * MARGIN
-        best: tuple[tuple[float, float], Placement] | None = None
+        best: tuple[tuple, Placement] | None = None
         for i, f in enumerate(faces):
             if f.geom_type != GeomType.PLANE:
                 continue
             n = f.normal_at(f.center()).normalized()
-            if want != "auto":
-                if want not in FACE_DIRS:
-                    raise MarkingError(f"marking.face: {want!r}; допустимо auto, {', '.join(FACE_DIRS)}")
-                if n.dot(FACE_DIRS[want]) < 0.999:
-                    continue
+            if want != "auto" and n.dot(FACE_DIRS[want]) < 0.999:
+                continue
             if tech == "print" and n.Z < -0.9 and want == "auto":
                 continue  # нижняя грань лежит на столе
-            if neighbours and any(f.distance_to(o) < CONTACT_GAP for o in neighbours):
-                continue  # привалочная или накрытая грань
             plane = face_plane(f)
             local = plane.to_local_coords(f)
-            spot = _find_spot(local, w, h)
-            if spot is None:
-                continue
-            score = _score(n, tech, f.area)
-            if best is None or score > best[0]:
-                best = (score, Placement(i, (n.X, n.Y, n.Z), plane, spot, height, text))
+            pref, area = _score(n, tech, f.area)
+            for angle, (rw, rh) in ((0.0, (w, h)), (90.0, (h, w))):
+                tried = 0
+                for spot in _find_spots(local, rw, rh):
+                    pl = Placement(i, (n.X, n.Y, n.Z), plane, spot, height, text, angle)
+                    if others:
+                        region = plane.location * Pos(spot[0], spot[1], 0) * Rectangle(rw, rh)
+                        if contact(region):
+                            pl.hidden = 1.0
+                        else:
+                            tried += 1
+                            if tried > 12:
+                                break
+                            pl.hidden = max(rays_blocked(pl.location.position, n, st) for st in sets)
+                    # частично видимая грань «к оператору» лучше полностью видимого торца
+                    score = (round(pref - 2 * pl.hidden, 2), area, -angle)
+                    if pl.hidden <= 0.5:
+                        if best is None or score > best[0]:
+                            best = (score, pl)
+                        if not others or pl.hidden == 0:
+                            break
+                    elif fallback is None or score > fallback[0]:
+                        fallback = (score, pl)
         if best:
             return best[1]
+    if fallback:  # видимого места нет: лучшее из закрытых, release предупредит
+        return fallback[1]
     raise MarkingError(f"Нет плоской грани, куда помещается надпись «{text}» (высота от {d['min_height']} мм)")
 
 

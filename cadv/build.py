@@ -107,6 +107,7 @@ class Instance:
     loc: LocSpec
     count: int = 1
     name: str | None = None
+    bom: bool = True  # False — деталь показана для проверок, но учтена в другой сборке
 
     def location(self, travel: dict[str, float]) -> Location:
         if self.loc is None:
@@ -136,9 +137,13 @@ class Assembly:
         self.instances: list[Instance] = []
         self.subassemblies: list[tuple[str, int]] = []
 
-    def add(self, ref: str, loc: LocSpec = None, count: int = 1, name: str | None = None) -> "Assembly":
+    def add(self, ref: str, loc: LocSpec = None, count: int = 1, name: str | None = None,
+            bom: bool = True) -> "Assembly":
+        """Экземпляр детали. loc — Location или функция от ходов (travels).
+        bom=False — деталь нужна для проверок пересечений, но в спецификацию идёт из другой сборки.
+        Значения iface() читайте до lambda: при вызове lambda сборка уже выполнена."""
         part_ref, _, rev = ref.partition("@")
-        self.instances.append(Instance(ref, part_ref, Rev.parse(rev) if rev else None, loc, count, name))
+        self.instances.append(Instance(ref, part_ref, Rev.parse(rev) if rev else None, loc, count, name, bom))
         return self
 
     def include(self, assembly_name: str, count: int = 1) -> "Assembly":

@@ -37,10 +37,28 @@ def _vec(v) -> list[float]:
     return [_r(v.X), _r(v.Y), _r(v.Z)]
 
 
+def _radius(f) -> float | None:
+    r = f.radius
+    if r is None:
+        try:
+            from OCP.BRepAdaptor import BRepAdaptor_Surface
+            r = BRepAdaptor_Surface(f.wrapped).Cylinder().Radius()
+        except Exception:  # noqa: BLE001
+            return None
+    return float(r)
+
+
 def holes(shape: Shape) -> list[dict[str, Any]]:
-    """Цилиндрические вогнутые грани — отверстия: диаметр, центр, ось, глубина."""
+    """Отверстия: вогнутые цилиндрические грани, замкнутые по окружности (скругления углов не в счёт).
+
+    Для каждого: диаметр, центр, ось, глубина.
+    """
     found: dict[tuple, dict[str, Any]] = {}
+    areas: dict[tuple, float] = {}
     for f in shape.faces().filter_by(GeomType.CYLINDER):
+        r = _radius(f)
+        if not r:
+            continue
         ax = f.axis_of_rotation
         p, d = ax.position, ax.direction.normalized()
         c = f.center()
@@ -59,18 +77,21 @@ def holes(shape: Shape) -> list[dict[str, Any]]:
         if first < 0:
             dv = [-x for x in dv]
         rec = {
-            "d": _r(2 * f.radius),
+            "d": _r(2 * r),
             "center": _vec(center),
             "axis": [_r(x, 3) for x in dv],
             "depth": _r(t1 - t0),
         }
         # отверстие может состоять из нескольких граней-половинок: объединяем
         key = (rec["d"], tuple(rec["center"]), tuple(rec["axis"]))
+        areas[key] = areas.get(key, 0.0) + f.area
         if key in found:
             found[key]["depth"] = max(found[key]["depth"], rec["depth"])
         else:
             found[key] = rec
-    return sorted(found.values(), key=lambda h: (h["d"], h["center"], h["axis"], h["depth"]))
+    full = [h for k, h in found.items()
+            if h["depth"] > 0 and areas[k] >= 0.98 * math.pi * h["d"] * h["depth"]]
+    return sorted(full, key=lambda h: (h["d"], h["center"], h["axis"], h["depth"]))
 
 
 def geometry_summary(shape: Shape) -> dict[str, Any]:
