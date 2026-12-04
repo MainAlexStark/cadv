@@ -1,0 +1,9 @@
+name: Плита Z
+tech: mill
+material: Д16Т
+thickness: 15
+marking:
+  face: auto
+interfaces:
+  length: 200
+  width: 120

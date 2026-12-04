@@ -1,0 +1,8 @@
+number: FRZ-Z-P02
+name: Опора фиксированная BF12
+article: BF12
+seller: Ozon
+interfaces:
+  axis_height: {catalog: 25.0}
+  holes_dx: {catalog: 46.0}
+  hole_d: {catalog: 5.5}
