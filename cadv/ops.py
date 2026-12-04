@@ -22,7 +22,7 @@ from .build import (
 from .interfaces import canonical, effective_value
 from .marking import (
     MarkingError, Placement, apply_marking, choose_placement, export_laser_dxf, laser_profile,
-    rays_blocked, _dir_name,
+    VISIBLE_MAX, rays_blocked, _dir_name,
 )
 from .naming import Rev, marking_text
 from .project import STATUS_RU, Project, ProjectError, Revision, _dump_yaml, _load_yaml
@@ -246,7 +246,9 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
     if marking and cfg.get("enabled", True):
         if part.tech == "laser" and cfg.get("face", "auto") == "auto":
             plane, _ = laser_profile(res.shape)
-            cfg["face"] = _dir_name(plane.z_dir)
+            top = _dir_name(plane.z_dir)
+            # лист можно гравировать с любой стороны: обратная идёт в слой ENGRAVE_BACK
+            cfg["face"] = f"{top}|{_dir_name(-plane.z_dir)}" if top != "auto" else "auto"
         asm_keys, neighbours = assembly_neighbours(project, part.id) if use_assemblies else ([], [])
         from .site import qr_target
         qr_url = qr_target(project, part.id, rev) if part.tech in ("laser", "print") and cfg.get("qr", True) else None
@@ -255,8 +257,6 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
             if qr_url:  # с QR; не влезло или место закрыто — без QR
                 try:
                     placement = choose_placement(res.shape, text, part.tech, cfg, neighbours, qr_url=qr_url)
-                    if placement.hidden > 0.5:
-                        placement = None
                 except MarkingError:
                     placement = None
             if placement is None:
@@ -318,9 +318,8 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
                        f"cadv release {manifest['label']}")
         gitutil.tag(project.root, f"{part.id}/{rev}", f"{manifest['label']} {part.name}")
     msg = f"Выпущена {manifest['label']} (хэш {res.geom_hash})"
-    if placement and placement.hidden > 0.5:
-        msg += (f"\n  ! в сборке нет видимой грани под надпись: лучшая закрыта на {placement.hidden:.0%} "
-                "(задайте marking.face в part.yaml)")
+    if placement and part.tech == "laser" and placement.normal_vec.dot(laser_profile(res.shape)[0].z_dir) < 0:
+        msg += "\n  номер на обратной стороне листа: слой ENGRAVE_BACK в part.dxf"
     return ReleaseResult(part.id, rev, True, msg, out, manifest)
 
 
@@ -474,14 +473,16 @@ def _check_marking_visibility(project: Project, la: LoadedAssembly, cache: Geome
             others = [s for j, _i, s, _l in placed if j != idx]
             worst[idx] = max(worst.get(idx, 0.0), rays_blocked(origin, normal, others))
     for idx, share in worst.items():
-        if share > 0.5:
+        limit = float((project.part(la.assembly.instances[idx].part_id).marking or {}).get("max_hidden", VISIBLE_MAX))
+        if share > limit:
             inst = la.assembly.instances[idx]
             part = project.part(inst.part_id)
             mk = (project.latest(part.id).manifest.get("marking") if project.latest(part.id) else None) or {}
             label = part.id + (f" ({inst.name})" if inst.name else "")
             issues.append(CheckIssue("warning", la.key,
                                      f"маркировка {label} на грани {mk.get('face')} закрыта другими деталями "
-                                     f"({share:.0%} лучей); задайте marking.face в part.yaml"))
+                                     f"({share:.0%} лучей): номер не виден, перевыпустите деталь (cadv release --force) "
+                                     "или задайте marking.face в part.yaml"))
     return issues
 
 
