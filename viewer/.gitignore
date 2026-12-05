@@ -1,4 +1,3 @@
 deploy/cadv-viewer.env
-deploy/auth.caddy
-sites/
-repos/
+sites
+repos

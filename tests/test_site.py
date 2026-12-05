@@ -166,7 +166,7 @@ def test_server_connect_installs_and_wires_project(frezer, monkeypatch):
             return SimpleNamespace(returncode=0, stdout="no\n", stderr="")
         if "new-project" in line:
             return SimpleNamespace(returncode=0, stderr="", stdout="...\nCADV_REPO=/opt/cadv/viewer/repos/frz.git\n"
-                                   "CADV_SITE=https://frz.5-6-7-8.sslip.io\n...")
+                                   "CADV_SITE=https://5-6-7-8.sslip.io/p/frz\n...")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(ops, "set_remote", lambda p, url, site: wired.update(url=url, site=site) or "ok")
@@ -174,7 +174,7 @@ def test_server_connect_installs_and_wires_project(frezer, monkeypatch):
     assert calls[0][0] == "root@5.6.7.8"
     assert "install.sh | sh" in calls[1][1] and calls[2][1].endswith("new-project FRZ")
     assert wired == {"url": "ssh://root@5.6.7.8/opt/cadv/viewer/repos/frz.git",
-                     "site": "https://frz.5-6-7-8.sslip.io"}
+                     "site": "https://5-6-7-8.sslip.io/p/frz"}
     assert "сервер установлен" in out
 
     def denied(cmd, **kw):
@@ -225,3 +225,84 @@ def test_site_vendor_parts_in_3d(tmp_path):
         assert "model-viewer" in (out / pid / "index.html").read_text()
     assert "по каталогу" in (out / "SLD-R-P01" / "index.html").read_text()
     assert (out / "node-R.glb").exists() and (out / "assemblies" / "slider.lo.glb").exists()
+
+
+def test_user_invite_over_ssh(frezer):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from cadv import gitutil, ops
+    from cadv.project import ProjectError
+
+    with pytest.raises(ProjectError, match="не подключён"):
+        ops.user_invite(frezer, "ivan")
+    gitutil.git(frezer.root, "remote", "add", "origin", "ssh://root@5.6.7.8/var/lib/cadv/repos/frz.git")
+    seen = []
+
+    def fake(cmd, **kw):
+        seen.append(cmd[-2:])
+        if "users" in cmd[-1]:
+            return SimpleNamespace(returncode=0, stdout="admin\tadmin\nivan\t\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="CADV_INVITE=https://cad.example.com/invite/abc\n", stderr="")
+    out = ops.user_invite(frezer, "ivan", admin=True, run=fake)
+    assert seen[0] == ["root@5.6.7.8", "/opt/cadv/viewer/deploy.sh user-add ivan --admin"]
+    assert "https://cad.example.com/invite/abc" in out
+    assert ops.users_list(frezer, run=fake) == [{"name": "admin", "admin": True}, {"name": "ivan", "admin": False}]
+
+
+def test_auth_login_invite_and_admin(tmp_path, monkeypatch):
+    """Учётки сайта: без входа — на /login, вход владельца, приглашение, права администратора."""
+    import importlib.util
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    monkeypatch.setenv("CADV_DATA", str(tmp_path))
+    monkeypatch.setenv("CADV_VIEWER_PUBLIC_URL", "https://cad.example.com")
+    monkeypatch.setenv("CADV_VIEWER_OWNER_PASSWORD", "owner-pw-1")
+    spec = importlib.util.spec_from_file_location(
+        "cadv_auth", Path(__file__).resolve().parent.parent / "viewer" / "auth" / "app.py")
+    app = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(app)
+    app.ensure_owner()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    opener = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({}))
+
+    def call(path, data=None, cookie=None, headers=None):
+        req = urllib.request.Request(base + path, data=data.encode() if data else None,
+                                     headers={**({"Cookie": cookie} if cookie else {}), **(headers or {})})
+        try:
+            r = opener.open(req)
+            return r.status, r.headers, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read().decode()
+    try:
+        code, h, _ = call("/check", headers={"X-Forwarded-Uri": "/p/frz/SLD-R-01/r2.html"})
+        assert code == 302 and h["Location"] == "/login?next=%2Fp%2Ffrz%2FSLD-R-01%2Fr2.html"
+        assert call("/login", "name=admin&password=wrong")[0] == 401
+        code, h, _ = call("/login", "name=admin&password=owner-pw-1&next=/p/frz/")
+        assert code == 302 and h["Location"] == "/p/frz/"
+        owner = h["Set-Cookie"].split(";")[0]
+        assert call("/check", cookie=owner)[0] == 200
+        _, _, body = call("/admin/invite", "name=ivan", cookie=owner)
+        token = body.split("/invite/")[1].split("'")[0]
+        assert call(f"/invite/{token}", "password=short")[0] == 200  # слишком короткий — форма снова
+        code, h, _ = call(f"/invite/{token}", "password=ivan-pass-1")
+        ivan = h["Set-Cookie"].split(";")[0]
+        assert code == 302 and call("/check", cookie=ivan)[0] == 200
+        assert call("/admin", cookie=ivan)[0] == 403
+        assert call(f"/invite/{token}", "password=again-123")[0] == 404  # ссылка одноразовая
+        call("/admin/delete", "name=ivan", cookie=owner)
+        assert call("/check", cookie=ivan)[0] == 302  # удалённый выходит сразу
+        code, h, _ = call("/login", "name=admin&password=owner-pw-1&next=//evil.example")
+        assert h["Location"] == "/"
+    finally:
+        srv.shutdown()

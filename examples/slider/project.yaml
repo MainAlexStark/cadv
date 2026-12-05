@@ -16,4 +16,4 @@ interfaces:
   end_block_offset: 20   # центр торца от конца рельса
   end_block_height: 20
 # Сайт и QR на деталях: появится сам, когда скажете Claude «подключи проект к серверу 1.2.3.4».
-# viewer_url: https://sld.cad.example.com
+# viewer_url: https://cad.example.com/p/sld

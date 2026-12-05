@@ -68,6 +68,7 @@ def _e(x: Any) -> str:
 
 
 _BRAND = ""
+_ORG = ""  # сайт организации (viewer_url …/p/<код>): ссылки «все проекты» и «выйти»
 
 
 def _page(title: str, body: str, depth: int, extra_head: str = "") -> str:
@@ -77,7 +78,9 @@ def _page(title: str, body: str, depth: int, extra_head: str = "") -> str:
             f"<style>{CSS}</style>{extra_head}</head><body>"
             f"<header><a class=brand href='{up}index.html'>{_e(_BRAND) or 'cadv'}</a>"
             f"<nav><a href='{up}index.html#model'>3D</a><a href='{up}index.html#parts'>Детали</a>"
-            f"<a href='{up}index.html#asm'>Сборки</a></nav></header><main>{body}</main></body></html>")
+            f"<a href='{up}index.html#asm'>Сборки</a>"
+            + (f"<a href='{_e(_ORG)}'>Все проекты</a><a href='{_e(_ORG)}logout'>Выйти</a>" if _ORG else "")
+            + f"</nav></header><main>{body}</main></body></html>")
 
 
 def _card(title: str, inner: str, anchor: str = "") -> str:
@@ -351,7 +354,7 @@ def _assembly_views(project: Project, key: str, disp: Any, out_dir: Path) -> tup
 def build_site(project: Project, out: Path | str = "site", build: bool = True,
                models: bool = True) -> dict[str, Any]:
     """Собрать сайт в out. build=False — не пересобирать детали (статус по манифестам)."""
-    global _BRAND
+    global _BRAND, _ORG
     from .ops import bom, branches_meta, status, where
 
     out = Path(out)
@@ -361,6 +364,8 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
     from .build import DisplayCache, part_color
 
     _BRAND = f"{project.code} · {project.name}"
+    vu = str(project.config.get("viewer_url") or "")
+    _ORG = vu.split("/p/")[0] + "/" if "/p/" in vu else ""
     disp = DisplayCache(project)
     st = status(project, build=build)
     branches = branches_meta(project)

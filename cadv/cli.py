@@ -279,6 +279,15 @@ def cmd_connect(a, p):
     print(server_connect(p, a.host, a.domain))
 
 
+def cmd_user(a, p):
+    from .ops import user_invite, users_list
+    if a.name:
+        print(user_invite(p, a.name, a.admin))
+    else:
+        for u in users_list(p):
+            print(u["name"] + ("  (администратор)" if u["admin"] else ""))
+
+
 def cmd_remote(a, p):
     from .ops import set_remote
     print(set_remote(p, a.url, a.site, push=not a.no_push))
@@ -397,6 +406,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("host", help="root@1.2.3.4 или просто IP")
     s.add_argument("--domain", help="свой домен (по умолчанию <ip>.sslip.io, DNS не нужен)")
     s.set_defaults(fn=cmd_connect)
+
+    s = sub.add_parser("user", help="люди на сайте организации: без имени — список, с именем — приглашение")
+    s.add_argument("name", nargs="?", help="кого пригласить")
+    s.add_argument("--admin", action="store_true", help="сможет сам приглашать людей")
+    s.set_defaults(fn=cmd_user)
 
     s = sub.add_parser("remote", help="подключить проект к серверу (адрес печатает deploy.sh new-project)")
     s.add_argument("url", help="ssh://user@cad.example.com/opt/cadv/viewer/repos/frz.git")

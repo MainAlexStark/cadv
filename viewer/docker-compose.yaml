@@ -2,7 +2,9 @@
 #
 #   ./deploy.sh cad.example.com     развернуть
 #
-# cadv-viewer — Caddy как статический файл-сервер для ./sites/<код>/.
+# Данные — /var/lib/cadv (deploy.sh): обновление кода их не трогает.
+# cadv-viewer — Caddy: страницы проектов из sites/p/<код>/ (адрес /p/<код>/) после входа.
+# cadv-auth — учётные записи (вход, приглашения, пользователи).
 # cadv-builder — образ с cadv и build123d: им хук git-репозитория проекта
 # (./repos/<код>.git) собирает сайт после push. Это не сервис, а образ:
 # профиль builder не даёт compose запускать его вместе с просмотрщиком.
@@ -22,11 +24,9 @@ services:
 
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      # auth.caddy пишет deploy.sh: пустой или с basic_auth, если задан пароль.
-      - ./deploy/auth.caddy:/etc/caddy/auth.caddy:ro
       # Только чтение: сайты пишет сборщик (или cadv publish по ssh),
       # самому файл-серверу писать незачем.
-      - ./sites:/srv:ro
+      - /var/lib/cadv/sites:/srv:ro
 
     logging:
       driver: json-file
@@ -34,6 +34,27 @@ services:
         max-size: "10m"
         max-file: "3"
 
+    networks:
+      - mcp-network
+
+  # Учётные записи: вход, приглашения, пользователи. Только stdlib Python,
+  # данные — /var/lib/cadv/auth/users.json (переживает update и пересоздание контейнера).
+  cadv-auth:
+    image: python:3.12-alpine
+    container_name: cadv-auth
+    restart: unless-stopped
+    command: ["python", "/app/app.py", "serve"]
+    env_file: deploy/cadv-viewer.env
+    expose:
+      - "8090"
+    volumes:
+      - ./auth:/app:ro
+      - /var/lib/cadv/auth:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - mcp-network
 

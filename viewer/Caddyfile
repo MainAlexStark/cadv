@@ -1,4 +1,4 @@
-# Внутренний Caddy просмотрщика: только раздача файлов.
+# Внутренний Caddy просмотрщика: страницы проектов + вход через cadv-auth.
 # TLS и домен — на общем Caddy машины (/opt/infrastructure).
 {
 	admin off
@@ -6,34 +6,38 @@
 }
 
 :8080 {
-	# deploy.sh ждёт 200 отсюда; без пароля, иначе проверка не пройдёт.
+	# deploy.sh ждёт 200 отсюда; без входа, иначе проверка не пройдёт.
 	handle /healthz {
 		respond "ok" 200
 	}
 
+	# Вход, приглашения и пользователи — страницы самого cadv-auth.
+	@auth path /login /logout /admin /admin/* /invite/*
+	handle @auth {
+		reverse_proxy cadv-auth:8090
+	}
+
 	handle {
-		import /etc/caddy/auth.caddy
-		# Поддомен проекта (frz.cad.example.com): общий Caddy передаёт код проекта
-		# заголовком, и корнем становится /srv/<код>. Код пропускается только
-		# по шаблону: иначе заголовок «../..» от любого клиента открыл бы
-		# файлы контейнера, включая хэш пароля. Без заголовка — общий корень
-		# (cad.example.com/<код>/ тоже работает).
-		map {header.X-Cadv-Project} {cadv_site} {
-			~^([a-z0-9][a-z0-9-]{0,30})$ "/${1}"
-			default ""
+		# Каждая страница — только после входа: cadv-auth отвечает 200 или
+		# отправляет на /login?next=<куда шли>, и после входа человек
+		# попадает туда же (важно для QR: открыл ссылку с детали — вошёл — видишь деталь).
+		forward_auth cadv-auth:8090 {
+			uri /check
+			copy_headers X-Cadv-User
 		}
-		root * /srv{cadv_site}
+		# Проекты — /p/<код>/: один сайт организации, без поддоменов и wildcard DNS.
+		root * /srv
 		# GLB с правильным типом: иначе model-viewer в Safari на телефоне
 		# (а QR сканируют именно им) отказывается грузить модель.
 		@glb path *.glb
 		header @glb Content-Type model/gltf-binary
 		# Страницы ревизий меняются при перевыпуске (плашка «устарела»):
 		# кэш на телефоне не должен показывать вчерашнюю «актуальна».
-		@html path *.html /
+		@html path *.html */
 		header @html Cache-Control "no-cache"
 		encode gzip
 		# Скрытые .<код>.new — сайт в процессе сборки, показывать нечего.
-		file_server browse {
+		file_server {
 			hide .*
 		}
 	}
