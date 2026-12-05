@@ -1,0 +1,20 @@
+code: SLD
+name: Слайдер для камеры
+units: mm
+main_branch: main
+nodes:
+  R: Рельс и каретка
+  E: Торцы
+  D: Привод
+materials:
+  ST3: Сталь 3
+  D16T: Д16Т
+  PETG: PETG
+# Компоновка: общие размеры, которые читают и детали, и сборка (iface("SLD.rail_length")).
+interfaces:
+  rail_length: 400
+  end_block_offset: 20   # центр торца от конца рельса
+  end_block_height: 20
+# Просмотрщик и QR на деталях: адрес печатает ./deploy.sh secrets на VPS (viewer/).
+# viewer_url: https://cad.example.com/sld
+# viewer_publish: deploy@203.0.113.10:/opt/cadv/viewer/sites/sld

@@ -1,0 +1,11 @@
+number: SLD-R-P02
+name: Каретка MGN12H
+article: MGN12H
+seller: Ozon
+interfaces:
+  block_w: {catalog: 27.0}
+  block_l: {catalog: 45.4}
+  height: {catalog: 13.0}      # от низа рельса до верха каретки
+  hole_dx: {catalog: 20.0}
+  hole_dy: {catalog: 20.0}
+  thread: {catalog: M3}

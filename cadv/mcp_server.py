@@ -1,10 +1,9 @@
-"""MCP-сервер cadv: те же операции для Claude, запускается локально рядом с репозиторием.
+"""MCP-сервер cadv — главный интерфейс: человек говорит с LLM, LLM ведёт проект через эти инструменты.
 
-    cadv -C ~/frezer mcp          # stdio
+    claude mcp add cadv -- uvx --python 3.12 --from git+https://github.com/MainAlexStark/cadv cadv mcp
 
-Инструменты: parts_list, part_history, part_diff, stale_check, where_used, bom,
-check, release, branch_create, measure. Изменяющие (release, branch_create, measure)
-помечены в описании; ответы обрезаются до разумного размера.
+Сервер ищет project.yaml от папки запуска вверх, а если проекта ещё нет — его создаёт project_init.
+Изменяющие инструменты помечены в описании «ИЗМЕНЯЕТ»; ответы обрезаются до разумного размера.
 """
 
 from __future__ import annotations
@@ -30,7 +29,9 @@ def make_tools(root: Path) -> dict[str, Any]:
     from .project import Project
 
     def proj() -> Project:
-        return Project(root)
+        # Ищем project.yaml от папки запуска вверх: Claude Code запускает сервер в папке проекта,
+        # а проект может появиться уже после старта (project_init).
+        return Project.find(root)
 
     def parts_list() -> str:
         """Все детали проекта: номер, название, технология, последняя ревизия."""
@@ -85,8 +86,100 @@ def make_tools(root: Path) -> dict[str, Any]:
         from .site import build_site
         return _clip(build_site(proj(), Path(out), build=build))
 
-    return {f.__name__: f for f in (parts_list, part_history, part_diff, stale_check, where_used,
-                                    bom, check, release, branch_create, measure, site_build)}
+    def project_init(code: str, name: str, nodes: dict[str, str]) -> str:
+        """ИЗМЕНЯЕТ папку: создаёт проект cadv в папке запуска сервера (project.yaml, git).
+        code — 2–4 латинские буквы (SLD); nodes — узлы изделия: {"R": "Рельс", "E": "Торцы"}."""
+        p = Project.init(Path(root), code, name, nodes)
+        return _clip({"project": p.code, "root": str(p.root), "nodes": p.nodes})
+
+    def part_new(node: str, name: str, tech: str, material: str | None = None,
+                 thickness: float | None = None) -> str:
+        """ИЗМЕНЯЕТ репозиторий: новая деталь с автономером (SLD-R-02) и заготовкой part.py.
+        tech: laser | mill | print. Дальше — part_write с кодом build123d, затем release."""
+        part = proj().new_part(node, name, tech, material, thickness)
+        return _clip({"part": part.id, "script": str(part.script), "yaml": str(part.path / "part.yaml")})
+
+    def vendor_new(key: str, node: str, name: str, interfaces: dict[str, float],
+                   article: str | None = None, seller: str | None = None) -> str:
+        """ИЗМЕНЯЕТ репозиторий: покупная деталь (без ревизий) с размерами по каталогу.
+        key — имя для iface(): MGN12H; interfaces — {"hole_dx": 20, "height": 13}."""
+        part = proj().new_vendor(key, node, name, article, seller,
+                                 {k: {"catalog": v} for k, v in interfaces.items()})
+        return _clip({"part": part.id, "key": key, "path": str(part.path)})
+
+    def part_source(part: str) -> str:
+        """Код детали (part.py) и её настройки (part.yaml): технология, материал, маркировка."""
+        p = proj().part(part)
+        yaml_path = p.path / ("interface.yaml" if p.vendor else "part.yaml")
+        return _clip({"part": p.id, "part.py": p.script.read_text("utf-8") if p.script.exists() else None,
+                      "yaml": yaml_path.read_text("utf-8")})
+
+    def part_write(part: str, code: str) -> str:
+        """ИЗМЕНЯЕТ репозиторий: записывает part.py детали (build123d; результат — переменная part,
+        размеры покупных — через iface("KEY.name")) и сразу собирает: хэш, объём или ошибка."""
+        from .build import BuildError, build_part
+        pr = proj()
+        p = pr.part(part)
+        p.script.write_text(code, "utf-8")
+        try:
+            res = build_part(pr, p, write=False)
+        except BuildError as e:
+            return _clip({"part": p.id, "written": True, "built": False, "error": str(e)})
+        return _clip({"part": p.id, "written": True, "built": True, "geom_hash": res.geom_hash,
+                      "summary": res.summary, "interfaces": res.reads})
+
+    def release_all(force: bool = False) -> str:
+        """ИЗМЕНЯЕТ репозиторий: выпускает все изменённые детали (коммит + тег на каждую)."""
+        pr = proj()
+        out = []
+        for pid, p in pr.parts().items():
+            if p.vendor:
+                continue
+            r = ops.release(Project(pr.root), pid, force=force)
+            out.append({"part": pid, "rev": str(r.rev) if r.rev else None, "created": r.created,
+                        "message": r.message})
+        return _clip(out)
+
+    def assembly_export(assembly: str, travel: dict[str, float] | None = None) -> str:
+        """STEP сборки (build/assemblies/<имя>.step): дерево, цвета, номера; travel — положение ходов {"x": 100}."""
+        from .build import export_assembly
+        return _clip({"step": str(export_assembly(proj(), assembly, travel))})
+
+    def viewer_link(part: str, rev: str | None = None) -> str:
+        """Ссылка на страницу детали/ревизии в веб-просмотрщике (3D, история, что изменилось, файлы, QR) —
+        давайте её человеку, когда он хочет посмотреть деталь глазами."""
+        pr = proj()
+        p = pr.part(part)
+        base = pr.config.get("viewer_url")
+        if not rev and not p.vendor:
+            latest = pr.latest(p.id)
+            rev = str(latest.rev) if latest else None
+        page = f"{p.id}/{rev}.html" if rev else f"{p.id}/index.html"
+        if base:
+            return f"{str(base).rstrip('/')}/{page}"
+        return (f"viewer_url не задан: локально — {pr.root / 'site' / page} после site_build; "
+                "чтобы была ссылка для телефона и QR — разверните viewer/deploy.sh и задайте viewer_url")
+
+    def site_publish(build: bool = False) -> str:
+        """ИЗМЕНЯЕТ сервер просмотрщика: собирает сайт и заливает на VPS (viewer_publish в project.yaml)."""
+        from .site import publish
+        return _clip(publish(proj(), build=build))
+
+    def mark(part: str, rev: str, status: str | None = None, ordered: int | None = None,
+             made: int | None = None, installed: int | None = None, removed: int | None = None) -> str:
+        """ИЗМЕНЯЕТ репозиторий: физические экземпляры ревизии — status (ordered/made/installed/removed/scrapped)
+        и счётчики. «Заказал 2 площадки r2» → mark(part, "r2", "ordered", ordered=2)."""
+        return _clip(proj().set_instance(part, rev, status, ordered=ordered, made=made,
+                                         installed=installed, removed=removed))
+
+    def branch_merge(name: str) -> str:
+        """ИЗМЕНЯЕТ репозиторий: сливает ветку-альтернативу в main с перенумерацией ревизий и проверкой."""
+        return _clip(ops.merge(proj(), name))
+
+    return {f.__name__: f for f in (
+        parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check, viewer_link,
+        project_init, part_new, vendor_new, part_write, release, release_all, measure, mark,
+        branch_create, branch_merge, assembly_export, site_build, site_publish)}
 
 
 def serve(root: Path) -> None:

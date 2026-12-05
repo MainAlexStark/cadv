@@ -223,3 +223,28 @@ def test_assembly_step_tree_colors_numbers(frezer):
     # плита с номером: в сборке стоит model.step с гравировкой
     z01 = next(s for s in top.solids() if abs(s.volume - r.manifest["summary"]["volume"]) < 30)
     assert z01.volume < r.manifest["summary"]["volume"]
+
+
+def test_mcp_chat_flow_from_empty_folder(tmp_path):
+    """Главный сценарий: человек говорит с LLM, а LLM ведёт проект с нуля только через MCP."""
+    from conftest import git
+
+    tools = make_tools(tmp_path)
+    json.loads(tools["project_init"]("DMO", "Демо", {"A": "Корпус"}))
+    git(tmp_path, "config", "user.email", "test@example.com")
+    git(tmp_path, "config", "user.name", "test")
+    v = json.loads(tools["vendor_new"]("M5", "A", "Винт M5", {"hole_d": 5.5}))
+    assert v["part"] == "DMO-A-P01"
+    p = json.loads(tools["part_new"]("A", "Пластина", "laser", "Сталь 3", 3))
+    assert p["part"] == "DMO-A-01"
+    bad = json.loads(tools["part_write"]("DMO-A-01", "part = Box(1, 2)"))
+    assert not bad["built"] and "Box" in bad["error"]
+    ok = json.loads(tools["part_write"]("DMO-A-01", (
+        "from build123d import *\nfrom cadv import iface\n"
+        "part = Box(80, 50, 3) - Cylinder(iface('M5.hole_d') / 2, 3)\n")))
+    assert ok["built"] and ok["interfaces"] == {"M5.hole_d": 5.5}
+    rel = json.loads(tools["release_all"]())
+    assert rel[0]["rev"] == "r1" and rel[0]["created"]
+    assert "viewer_url не задан" in tools["viewer_link"]("DMO-A-01")
+    assert json.loads(tools["mark"]("DMO-A-01", "r1", "ordered", ordered=2))["ordered"] == 2
+    assert "part = Box(80, 50, 3)" in json.loads(tools["part_source"]("DMO-A-01"))["part.py"]

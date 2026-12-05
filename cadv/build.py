@@ -70,9 +70,17 @@ def run_script(project: Project, script: Path) -> tuple[dict[str, Any], dict[str
 
 def build_part(project: Project, part: Part, write: bool = True) -> BuildResult:
     if part.vendor:
+        # Покупная: STEP продавца, а если его нет — упрощённая модель part.py из интерфейсов
+        # (для сборки и проверки пересечений хватает габаритов; в git не тянуть мегабайты STEP).
         step = part.path / "model.step"
-        shape = import_step(str(step)) if step.exists() else None
-        return BuildResult(part, shape, None, None, None, {})
+        if step.exists():
+            return BuildResult(part, import_step(str(step)), None, None, None, {})
+        if part.script.exists():
+            ns, reads = run_script(project, part.script)
+            if "part" in ns:
+                return BuildResult(part, _to_shape(ns["part"], str(part.script.relative_to(project.root))),
+                                   None, None, None, reads)
+        return BuildResult(part, None, None, None, None, {})
     if not part.script.exists():
         raise BuildError(f"Нет {part.script}")
     ns, reads = run_script(project, part.script)
@@ -236,7 +244,7 @@ PALETTE = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948",
 VENDOR_COLOR = "#a0a4a8"
 
 
-def part_color(part: Part):
+def part_color(part: Part, project: Project | None = None):
     from build123d import Color
 
     want = (part.meta or {}).get("color")
@@ -244,8 +252,12 @@ def part_color(part: Part):
         return Color(int(want[1:], 16)) if str(want).startswith("#") else Color(str(want))
     if part.vendor:
         return Color(int(VENDOR_COLOR[1:], 16))
-    h = int(hashlib.sha1(part.id.encode()).hexdigest(), 16)
-    return Color(int(PALETTE[h % len(PALETTE)][1:], 16))
+    if project is not None:  # по порядку номеров: соседние детали гарантированно разного цвета
+        own = sorted(pid for pid, p in project.parts().items() if not p.vendor)
+        i = own.index(part.id) if part.id in own else 0
+    else:
+        i = int(hashlib.sha1(part.id.encode()).hexdigest(), 16)
+    return Color(int(PALETTE[i % len(PALETTE)][1:], 16))
 
 
 class DisplayCache:
@@ -365,7 +377,7 @@ def assembly_compound(project: Project, key: str, travel: dict[str, float] | Non
         placed.add(sig)
         label = name + (f" [{inst.name}]" if inst.name else "")
         moved.label = label
-        moved.color = part_color(project.part(inst.part_id))
+        moved.color = part_color(project.part(inst.part_id), project)
         decal = cache.decal(inst.part_id, inst.pinned)
         if decal is not None:  # деталь — узел: тело и номер
             d = decal.moved(inst.location(t))

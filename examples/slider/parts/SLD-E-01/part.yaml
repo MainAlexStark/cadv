@@ -1,0 +1,5 @@
+name: Торец рельса
+tech: mill
+material: Д16Т
+marking:
+  face: auto

@@ -221,7 +221,8 @@ def refresh_assemblies(project: Project, part_id: str) -> str:
             done.append(k)
         except Exception as e:  # noqa: BLE001 — сборка не должна ломать выпуск детали
             failed.append(f"{k}: {e}")
-    out = f"\n  сборки обновлены: build/assemblies/{{{','.join(done)}}}.step" if done else ""
+    names = done[0] if len(done) == 1 else "{" + ",".join(done) + "}"
+    out = f"\n  сборки обновлены: build/assemblies/{names}.step" if done else ""
     return out + "".join(f"\n  ! сборка не выгрузилась — {f}" for f in failed)
 
 

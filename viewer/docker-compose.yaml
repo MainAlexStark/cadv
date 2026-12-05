@@ -1,0 +1,41 @@
+# Веб-просмотрщик ревизий cadv на VPS — за общим Caddy, как MCP-серверы.
+#
+#   ./deploy.sh cad.example.com     развернуть
+#
+# Внутри — тот же Caddy, только как статический файл-сервер: сайт проекта
+# собирает `cadv site` на рабочей машине, а `cadv publish` заливает его
+# в ./sites/<код проекта>/. Сервер ничего не собирает и не знает про build123d.
+
+name: cadv-viewer
+
+services:
+  cadv-viewer:
+    image: caddy:2-alpine
+    container_name: cadv-viewer
+    restart: unless-stopped
+
+    # Наружу порт не выставлен: снаружи виден только общий Caddy,
+    # он ходит сюда по имени контейнера внутри mcp-network.
+    expose:
+      - "8080"
+
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # auth.caddy пишет deploy.sh: пустой или с basic_auth, если задан пароль.
+      - ./deploy/auth.caddy:/etc/caddy/auth.caddy:ro
+      # Только чтение: заливка идёт мимо контейнера (rsync по ssh в ./sites),
+      # самому файл-серверу писать незачем.
+      - ./sites:/srv:ro
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    networks:
+      - mcp-network
+
+networks:
+  mcp-network:
+    external: true

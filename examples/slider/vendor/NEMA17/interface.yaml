@@ -1,0 +1,10 @@
+number: SLD-D-P01
+name: Шаговый двигатель NEMA17, 40 мм
+article: 17HS4401
+seller: Ozon
+interfaces:
+  body: {catalog: 42.3}
+  length: {catalog: 40.0}
+  hole_pitch: {catalog: 31.0}
+  boss_d: {catalog: 22.0}
+  shaft_d: {catalog: 5.0}

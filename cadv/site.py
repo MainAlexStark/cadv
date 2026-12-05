@@ -31,6 +31,8 @@ th{font-weight:600;color:var(--mut);font-size:13px}a{color:#0b57d0}
 .t-ok{color:var(--ok)}.t-warn{color:var(--warn)}.t-bad{color:var(--bad)}
 .view{display:flex;gap:16px;flex-wrap:wrap}.view>*{flex:1 1 300px;min-height:300px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 .view img{object-fit:contain;padding:8px;max-height:420px}model-viewer{width:100%;height:420px}
+.sw button{font:inherit;padding:4px 12px;margin:0 6px 8px 0;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer}
+.sw button.on{background:var(--fg);color:#fff}.qr{float:right;margin:0 0 10px 16px;text-align:center;font-size:12px;color:var(--mut)}
 code{font-size:13px}
 """
 
@@ -108,17 +110,21 @@ def _marking_note(mk: dict[str, Any] | None) -> str:
     return note
 
 
-def _export_views(src: Path, out_dir: Path, name: str) -> dict[str, str]:
-    """GLB для 3D и SVG-изометрия (работает и без интернета)."""
-    from build123d import ExportSVG, LineType, export_gltf, import_step
+def _export_views(src: Path | Any, out_dir: Path, name: str, decal: Any = None,
+                  color: Any = None) -> dict[str, str]:
+    """GLB для 3D (деталь в своём цвете, номер тёмной «краской») и SVG-изометрия (работает без интернета)."""
+    from build123d import Compound, ExportSVG, LineType, export_gltf, import_step
 
     got: dict[str, str] = {}
     try:
-        shape = import_step(str(src))
+        shape = import_step(str(src)) if isinstance(src, (str, Path)) else src
     except Exception:  # noqa: BLE001
         return got
     try:
-        export_gltf(shape, str(out_dir / f"{name}.glb"), binary=True,
+        if color is not None:
+            shape.color = color
+        glb_obj = Compound(children=[shape, decal]) if decal is not None else shape
+        export_gltf(glb_obj, str(out_dir / f"{name}.glb"), binary=True,
                     linear_deflection=0.05, angular_deflection=0.3)
         got["glb"] = f"{name}.glb"
     except Exception:  # noqa: BLE001
@@ -142,6 +148,73 @@ def _export_views(src: Path, out_dir: Path, name: str) -> dict[str, str]:
     return got
 
 
+def _glb_src(path: Path) -> str:
+    """GLB до 3 МБ встраивается в страницу: она открывается и как локальный файл."""
+    if path.stat().st_size < 3_000_000:
+        return "data:model/gltf-binary;base64," + base64.b64encode(path.read_bytes()).decode()
+    return path.name
+
+
+def _diff_glb(prev: Revision, cur: Revision, out: Path) -> bool:
+    """3D-разница ревизий: общее серым, добавленное зелёным, снятое красным."""
+    from build123d import Color, Compound, export_gltf, import_step
+
+    try:
+        sa = import_step(str(prev.path / "model_raw.step"))
+        sb = import_step(str(cur.path / "model_raw.step"))
+        kids = []
+        for shape, color, label in ((sa & sb, (0.72, 0.74, 0.77, 0.55), "общее"),
+                                    (sb - sa, (0.13, 0.65, 0.3, 1.0), "добавлено"),
+                                    (sa - sb, (0.85, 0.2, 0.18, 1.0), "снято")):
+            if shape is not None and shape.solids():
+                shape.color, shape.label = Color(*color), label
+                kids.append(shape)
+        if not kids:
+            return False
+        export_gltf(Compound(children=kids), str(out), binary=True,
+                    linear_deflection=0.05, angular_deflection=0.3)
+        return True
+    except Exception:  # noqa: BLE001 — без 3D-разницы страница всё равно полезна
+        return False
+
+
+def _diff_rows(project: Project, pid: str, prev: Revision, cur: Revision) -> list[list[str]]:
+    from .ops import diff
+
+    d = diff(project, pid, str(prev.rev), str(cur.rev))
+    rows = []
+    v = d["volume"]
+    if abs(v["delta"]) > 0.01:
+        rows.append(["объём, мм³", f"{v['a']:.1f} → {v['b']:.1f} ({v['delta']:+.1f})"])
+    if d["bbox"]["a"] != d["bbox"]["b"]:
+        rows.append(["габарит, мм", f"{' × '.join(map(str, d['bbox']['a']))} → {' × '.join(map(str, d['bbox']['b']))}"])
+    if d["holes_added"] or d["holes_removed"]:
+        rows.append(["отверстия", f"+{len(d['holes_added'])} / −{len(d['holes_removed'])}"])
+    for k, ab in d["interfaces"].items():
+        rows.append([f"<code>{_e(k)}</code>", f"{_e(ab['a'])} → {_e(ab['b'])}"])
+    for key, name in (("material", "материал"), ("thickness", "толщина"), ("fit", "посадка")):
+        a, b = prev.manifest.get(key), cur.manifest.get(key)
+        if a != b:
+            rows.append([name, f"{_e(a or '—')} → {_e(b or '—')}"])
+    return [[_e(a) if not a.startswith("<") else a, b if "<" in b else _e(b)] for a, b in rows]
+
+
+SWITCH_JS = """<script>
+document.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>{
+ const mv=document.getElementById(b.dataset.mv); mv.src=b.dataset.src;
+ b.parentElement.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));});
+</script>"""
+
+
+def _qr_svg(url: str) -> str:
+    import io
+
+    import segno
+    buf = io.StringIO()
+    segno.make(url, error="m").save(buf, kind="svg", scale=4, border=2, xmldecl=False, svgns=True)
+    return buf.getvalue()
+
+
 MODEL_VIEWER = ("<script type=module "
                 "src='https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js'></script>")
 
@@ -155,6 +228,9 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
     if not out.is_absolute():
         out = project.root / out
     out.mkdir(parents=True, exist_ok=True)
+    from .build import DisplayCache, part_color
+
+    disp = DisplayCache(project)
     st = status(project, build=build)
     branches = branches_meta(project)
     parts = project.parts()
@@ -191,7 +267,13 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
         for r in revs:
             cls, head, notes = revision_verdict(project, r, revs, branches)
             m = r.manifest
-            views = _export_views(r.path / "model.step", d, str(r.rev)) if models else {}
+            views = {}
+            if models:
+                try:
+                    shown, _ = disp.get(pid, r.rev)
+                    views = _export_views(shown, d, str(r.rev), disp.decal(pid, r.rev), part_color(part, project))
+                except Exception:  # noqa: BLE001
+                    views = _export_views(r.path / "model.step", d, str(r.rev))
             for f in m.get("files", {}):
                 if (r.path / f).exists() and f != "model_raw.step":
                     shutil.copy2(r.path / f, d / f"{r.rev}.{f}")
@@ -212,24 +294,48 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
                      for f, v in m.get("files", {}).items() if f != "model_raw.step"]
             view = ""
             if views.get("glb"):
-                glb = d / views["glb"]
-                src = views["glb"]
-                if glb.stat().st_size < 3_000_000:  # встраиваем: страница работает и как локальный файл
-                    src = "data:model/gltf-binary;base64," + base64.b64encode(glb.read_bytes()).decode()
+                src = _glb_src(d / views["glb"])
                 view += (f"<model-viewer src='{src}' camera-controls camera-orbit='-35deg 60deg auto' shadow-intensity=0.6 "
                          f"alt='{_e(m.get('label'))}'></model-viewer>")
             if views.get("svg"):
                 view += f"<img src='{views['svg']}' alt='изометрия'>"
+            # что изменилось относительно предыдущей ревизии той же линии (main или ветки)
+            line = [x for x in revs if x.rev.branch == r.rev.branch and x.rev.number < r.rev.number]
+            prev = line[-1] if line else (revs[revs.index(r) - 1] if revs.index(r) > 0 else None)
+            changes = ""
+            if prev is not None:
+                rows_d = []
+                try:
+                    rows_d = _diff_rows(project, pid, prev, r)
+                except Exception:  # noqa: BLE001
+                    pass
+                sw = ""
+                if models and views.get("glb") and (d / f"{prev.rev}.glb").exists() and \
+                        _diff_glb(prev, r, d / f"{r.rev}.diff.glb"):
+                    sw = (f"<div class=sw><button data-mv=mvd data-src='{_glb_src(d / f'{r.rev}.diff.glb')}' class=on>"
+                          f"разница</button><button data-mv=mvd data-src='{_glb_src(d / f'{prev.rev}.glb')}'>"
+                          f"{prev.rev}</button><button data-mv=mvd data-src='{_glb_src(d / f'{r.rev}.glb')}'>"
+                          f"{r.rev}</button></div><model-viewer id=mvd src='{_glb_src(d / f'{r.rev}.diff.glb')}' "
+                          "camera-controls camera-orbit='-35deg 60deg auto'></model-viewer>"
+                          "<p class=mut>серое — общее, зелёное — добавлено, красное — снято</p>")
+                changes = (f"<h2>Что изменилось относительно <a href='{prev.rev}.html'>{prev.rev}</a></h2>" + sw
+                           + (_table(["", f"{prev.rev} → {r.rev}"], rows_d) if rows_d else
+                              "<p class=mut>геометрия та же (ревизия из-за маркировки, материала или ветки)</p>"))
+            qr = ""
+            if project.config.get("viewer_url"):
+                url = f"{str(project.config['viewer_url']).rstrip('/')}/{pid}/{r.rev}.html"
+                qr = f"<div class=qr>{_qr_svg(url)}<br>QR этой страницы</div>"
+            nav = " · ".join(f"<a href='{x.rev}.html'>{x.rev}</a>" if x is not r else f"<b>{x.rev}</b>" for x in revs)
             body = (f"<div class='banner {cls}'>{_e(head)}"
-                    + "".join(f"<p>{n}</p>" for n in notes) + "</div>"
-                    f"<h1>{_e(m.get('label'))}</h1><p class=mut>{_e(m.get('name'))} · "
-                    f"<a href='index.html'>все ревизии</a></p>"
-                    + (f"<div class=view>{view}</div>" if view else "")
+                    + "".join(f"<p>{n}</p>" for n in notes) + "</div>" + qr
+                    + f"<h1>{_e(m.get('label'))}</h1><p class=mut>{_e(m.get('name'))} · ревизии: {nav}</p>"
+                    + (f"<div class=view>{view}</div>" if view else "") + changes
                     + f"<h2>Свойства</h2>{_table(['', ''], props)}"
                     f"<h2>Интерфейсы при выпуске</h2>{_table(['имя', 'значение'], ifs) if ifs else '<p class=mut>нет</p>'}"
                     f"<h2>Где стоит</h2>{used_html}"
                     f"<h2>Файлы</h2>{_table(['файл', ''], files)}")
-            (d / f"{r.rev}.html").write_text(_page(m.get("label", pid), body, 1, MODEL_VIEWER if views.get('glb') else ""), "utf-8")
+            (d / f"{r.rev}.html").write_text(_page(m.get("label", pid), body + SWITCH_JS, 1,
+                                                   MODEL_VIEWER if views.get('glb') else ""), "utf-8")
             pages += 1
         ps = st["parts"].get(pid)
         tag, tcls = STATE_TAG.get(ps.state if ps else "new", ("", ""))
@@ -298,3 +404,31 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
 def qr_target(project: Project, part_id: str, rev: Rev | str) -> str | None:
     viewer = project.config.get("viewer_url")
     return f"{str(viewer).rstrip('/')}/{part_id}/{rev}.html" if viewer else None
+
+
+def publish(project: Project, target: str | None = None, build: bool = True,
+            out: Path | str = "build/site") -> dict[str, Any]:
+    """Собрать сайт и залить на VPS просмотрщика (viewer/deploy.sh) по ssh.
+
+    target — project.yaml → viewer_publish: user@host:/opt/cadv/viewer/sites/frz
+    (печатает ./deploy.sh secrets на VPS). rsync --delete: на сервере ровно то,
+    что собрано, без страниц удалённых деталей."""
+    import shutil
+    import subprocess
+
+    target = target or project.config.get("viewer_publish")
+    if not target or ":" not in str(target):
+        raise ValueError("Куда заливать: viewer_publish: user@host:/путь/sites/<код> в project.yaml "
+                         "(адрес печатает ./deploy.sh secrets на VPS) или cadv publish --to …")
+    res = build_site(project, out, build=build)
+    src = res["out"].rstrip("/") + "/"
+    dest = str(target).rstrip("/") + "/"
+    host, _, path = dest.partition(":")
+    subprocess.run(["ssh", host, "mkdir", "-p", path], check=True)
+    if shutil.which("rsync"):
+        cmd = ["rsync", "-az", "--delete", "--chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r", src, dest]
+    else:  # без rsync: scp не удаляет лишнее, но заливает
+        cmd = ["scp", "-rq", src + ".", dest]
+    subprocess.run(cmd, check=True)
+    url = project.config.get("viewer_url")
+    return {**res, "published": dest, "url": url}

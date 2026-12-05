@@ -1,0 +1,28 @@
+# Внутренний Caddy просмотрщика: только раздача файлов.
+# TLS и домен — на общем Caddy машины (/opt/infrastructure).
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	# deploy.sh ждёт 200 отсюда; без пароля, иначе проверка не пройдёт.
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	handle {
+		import /etc/caddy/auth.caddy
+		root * /srv
+		# GLB с правильным типом: иначе model-viewer в Safari на телефоне
+		# (а QR сканируют именно им) отказывается грузить модель.
+		@glb path *.glb
+		header @glb Content-Type model/gltf-binary
+		# Страницы ревизий меняются при перевыпуске (плашка «устарела»):
+		# кэш на телефоне не должен показывать вчерашнюю «актуальна».
+		@html path *.html /
+		header @html Cache-Control "no-cache"
+		encode gzip
+		file_server browse
+	}
+}
