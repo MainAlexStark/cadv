@@ -35,7 +35,19 @@
 		# кэш на телефоне не должен показывать вчерашнюю «актуальна».
 		@html path *.html */
 		header @html Cache-Control "no-cache"
-		encode gzip
+		# Сжимать и 3D: общая модель изделия — десятки МБ GLB, в gzip в 5–7 раз меньше.
+		# По умолчанию Caddy жмёт только текст, а model/gltf-binary пропускает.
+		encode zstd gzip {
+			match {
+				header Content-Type text/*
+				header Content-Type application/json*
+				header Content-Type application/javascript*
+				header Content-Type image/svg+xml*
+				header Content-Type model/*
+				header Content-Type application/octet-stream*
+				header Content-Type application/step*
+			}
+		}
 		# Скрытые .<код>.new — сайт в процессе сборки, показывать нечего.
 		file_server {
 			hide .*

@@ -138,7 +138,7 @@ def _viewer(views: list[tuple[str, str]], legend: str = "", mv_id: str = "mv", b
     return (f"<div class='viewer{' big' if big else ''}'>{sw}"
             f"<button class=fs title='На весь экран' onclick=\"this.parentElement.requestFullscreen()\">⤢</button>"
             f"<model-viewer id={mv_id} src='{views[0][1]}' camera-controls auto-rotate auto-rotate-delay=0 "
-            "rotation-per-second=12deg camera-orbit='-35deg 65deg 105%' shadow-intensity=0.8 shadow-softness=0.9 "
+            "rotation-per-second=12deg camera-orbit='-35deg 65deg 90%' shadow-intensity=0.8 shadow-softness=0.9 "
             "exposure=1.1 environment-image=neutral interaction-prompt=none touch-action=pan-y>"
             "</model-viewer>" + (f"<div class=legend>{legend}</div>" if legend else "") + "</div>")
 
@@ -207,7 +207,7 @@ def _marking_note(mk: dict[str, Any] | None) -> str:
 def _export_views(src: Path | Any, out_dir: Path, name: str, decal: Any = None,
                   color: Any = None) -> dict[str, str]:
     """GLB для 3D (деталь в своём цвете, номер тёмной «краской») и SVG-изометрия (работает без интернета)."""
-    from build123d import Compound, ExportSVG, LineType, export_gltf, import_step
+    from build123d import Compound, ExportSVG, export_gltf, import_step
 
     got: dict[str, str] = {}
     try:
@@ -227,12 +227,10 @@ def _export_views(src: Path | Any, out_dir: Path, name: str, decal: Any = None,
         bb = shape.bounding_box()
         c = bb.center()
         origin = (c.X + bb.diagonal * 2, c.Y - bb.diagonal * 2, c.Z + bb.diagonal * 2)
-        visible, hidden = shape.project_to_viewport(origin, viewport_up=(0, 0, 1), look_at=(c.X, c.Y, c.Z))
-        svg = ExportSVG(margin=5, line_weight=0.25)
-        svg.add_layer("hidden", line_color=(0.75, 0.75, 0.75), line_type=LineType.ISO_DOT)
-        svg.add_layer("visible")
-        if hidden:
-            svg.add_shape(hidden, layer="hidden")
+        visible, _hidden = shape.project_to_viewport(origin, viewport_up=(0, 0, 1), look_at=(c.X, c.Y, c.Z))
+        # только видимые линии, серым: у профиля с пазами скрытые линии сливались в чёрный брусок
+        svg = ExportSVG(margin=5, line_weight=0.2)
+        svg.add_layer("visible", line_color=(0.28, 0.33, 0.41))
         if visible:
             svg.add_shape(visible, layer="visible")
         svg.write(str(out_dir / f"{name}.svg"))
