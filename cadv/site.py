@@ -19,22 +19,41 @@ from .naming import Rev
 from .project import STATUS_RU, Project, Revision
 
 CSS = """
-:root{--fg:#1d2430;--mut:#6b7380;--line:#e3e6ea;--bg:#f7f8fa;--ok:#1f7a3f;--warn:#a35c00;--bad:#b3261e}
-*{box-sizing:border-box}body{margin:0;font:15px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;color:var(--fg);background:#fff}
-header{padding:10px 20px;border-bottom:1px solid var(--line);background:var(--bg)}header a{color:var(--fg);text-decoration:none;font-weight:600}
-main{max-width:1000px;margin:0 auto;padding:20px}h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:28px 0 8px}
-.mut{color:var(--mut)}table{border-collapse:collapse;width:100%;margin:6px 0}td,th{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-weight:600;color:var(--mut);font-size:13px}a{color:#0b57d0}
-.banner{padding:14px 18px;border-radius:8px;margin:0 0 18px;font-weight:600}.banner p{margin:4px 0 0;font-weight:400}
-.b-ok{background:#e6f4ea;color:var(--ok)}.b-warn{background:#fff4e0;color:var(--warn)}.b-bad{background:#fde7e6;color:var(--bad)}
-.tag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:12px;background:var(--bg);border:1px solid var(--line)}
+:root{--fg:#17202c;--mut:#687384;--line:#e4e7ec;--bg:#f5f6f8;--acc:#2456d3;--ok:#1d7a40;--warn:#9a5a00;--bad:#b3261e}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--fg);background:var(--bg)}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+header{position:sticky;top:0;z-index:5;display:flex;gap:18px;align-items:center;padding:10px 24px;background:#fff;border-bottom:1px solid var(--line)}
+header .brand{font-weight:700;color:var(--fg)}header nav a{color:var(--mut);margin-right:14px}
+main{max-width:1080px;margin:0 auto;padding:24px}
+h1{font-size:26px;line-height:1.2;margin:0}h1 small{font-size:15px;font-weight:400;color:var(--mut);margin-left:8px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:0 0 10px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:0 0 18px}
+.sub{color:var(--mut);margin:6px 0 18px}.mut{color:var(--mut)}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}th{font-weight:600;color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+td.k{color:var(--mut);width:38%}
+.banner{padding:14px 18px;border-radius:12px;margin:0 0 18px;font-weight:600}.banner p{margin:4px 0 0;font-weight:400}
+.b-ok{background:#e5f4ea;color:var(--ok)}.b-warn{background:#fff3df;color:var(--warn)}.b-bad{background:#fde8e6;color:var(--bad)}
+.tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--bg)}
 .t-ok{color:var(--ok)}.t-warn{color:var(--warn)}.t-bad{color:var(--bad)}
-.view{display:flex;gap:16px;flex-wrap:wrap}.view>*{flex:1 1 300px;min-height:300px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
-.view img{object-fit:contain;padding:8px;max-height:420px}model-viewer{width:100%;height:420px}
-.sw button{font:inherit;padding:4px 12px;margin:0 6px 8px 0;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer}
-.sw button.on{background:var(--fg);color:#fff}.qr{float:right;margin:0 0 10px 16px;text-align:center;font-size:12px;color:var(--mut)}
-code{font-size:13px}
+.tag.t-ok{background:#e5f4ea}.tag.t-warn{background:#fff3df}.tag.t-bad{background:#fde8e6}
+.viewer{position:relative;background:linear-gradient(#fbfbfc,#eef0f3);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:0 0 18px}
+model-viewer{display:block;width:100%;height:min(55vh,460px);--poster-color:transparent}
+.sw{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line);background:#fff}
+.sw button{font:inherit;font-size:13px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:#fff;cursor:pointer;color:var(--fg)}
+.sw button.on{background:var(--fg);border-color:var(--fg);color:#fff}
+.legend{padding:8px 12px;font-size:13px;color:var(--mut);background:#fff;border-top:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding:14px}}
+.files a{display:inline-block;margin:0 8px 8px 0;padding:7px 14px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--fg)}
+.files a:hover{border-color:var(--acc);text-decoration:none}
+.qr{float:right;width:120px;margin:0 0 8px 16px;text-align:center;font-size:12px;color:var(--mut)}.qr svg{width:100%;height:auto}
+details summary{cursor:pointer;color:var(--mut)}details table{margin-top:8px}
+img.iso{display:block;max-width:100%;max-height:360px;margin:auto}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
 """
+
+TECH_RU = {"mill": "фрезер", "laser": "лазер", "print": "3D-печать"}
 
 STATE_TAG = {
     "ok": ("актуальна", "t-ok"), "changed": ("изменена, не выпущена", "t-warn"),
@@ -48,12 +67,40 @@ def _e(x: Any) -> str:
     return html.escape("" if x is None else str(x))
 
 
+_BRAND = ""
+
+
 def _page(title: str, body: str, depth: int, extra_head: str = "") -> str:
     up = "../" * depth
     return (f"<!DOCTYPE html><html lang=ru><head><meta charset=utf-8>"
             f"<meta name=viewport content='width=device-width,initial-scale=1'><title>{_e(title)}</title>"
             f"<style>{CSS}</style>{extra_head}</head><body>"
-            f"<header><a href='{up}index.html'>cadv</a></header><main>{body}</main></body></html>")
+            f"<header><a class=brand href='{up}index.html'>{_e(_BRAND) or 'cadv'}</a>"
+            f"<nav><a href='{up}index.html#model'>3D</a><a href='{up}index.html#parts'>Детали</a>"
+            f"<a href='{up}index.html#asm'>Сборки</a></nav></header><main>{body}</main></body></html>")
+
+
+def _card(title: str, inner: str, anchor: str = "") -> str:
+    return f"<section class=card{f' id={anchor}' if anchor else ''}>" + \
+        (f"<h2>{title}</h2>" if title else "") + inner + "</section>"
+
+
+def _kv(rows: list[list[str]]) -> str:
+    return "<table>" + "".join(f"<tr><td class=k>{k}</td><td>{v}</td></tr>" for k, v in rows) + "</table>"
+
+
+def _viewer(views: list[tuple[str, str]], legend: str = "", mv_id: str = "mv") -> str:
+    """3D с переключателем: views — (подпись, src). Одна модель — без кнопок."""
+    if not views:
+        return ""
+    sw = ""
+    if len(views) > 1:
+        sw = "<div class=sw>" + "".join(
+            f"<button data-mv={mv_id} data-src='{src}'{' class=on' if i == 0 else ''}>{_e(lbl)}</button>"
+            for i, (lbl, src) in enumerate(views)) + "</div>"
+    return (f"<div class=viewer>{sw}<model-viewer id={mv_id} src='{views[0][1]}' camera-controls "
+            "camera-orbit='-35deg 65deg 70%' shadow-intensity=0.7 exposure=1.05 interaction-prompt=none>"
+            "</model-viewer>" + (f"<div class=legend>{legend}</div>" if legend else "") + "</div>")
 
 
 def _table(header: list[str], rows: list[list[str]]) -> str:
@@ -220,9 +267,91 @@ MODEL_VIEWER = ("<script type=module "
                 "src='https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js'></script>")
 
 
+_PN = __import__("re").compile(r"^[A-Z0-9]+-([A-Z0-9]+)-")
+
+
+def _part_nodes(comp) -> dict[str, list]:
+    """Детали сборки по узлам проекта (буква в номере: SLD-R-01 → R), уже на своих местах."""
+    out: dict[str, list] = {}
+
+    def walk(c):
+        m = _PN.match(getattr(c, "label", "") or "")
+        if m:
+            out.setdefault(m.group(1), []).append(c)
+            return
+        for ch in getattr(c, "children", ()) or ():
+            walk(ch)
+    walk(comp)
+    return out
+
+
+def _num(x: Any) -> str:
+    return f"{x:g}" if isinstance(x, float) else _e(x)
+
+
+def _iface_value(v: Any) -> str:
+    """{catalog: 25, measured: 24.9} → «24.9 замер (каталог 25)»: человеку важно, откуда число."""
+    if not isinstance(v, dict):
+        return _num(v)
+    if v.get("measured") is not None:
+        cat = f" <span class=mut>(каталог {_num(v['catalog'])})</span>" if v.get("catalog") is not None else ""
+        return f"{_num(v['measured'])} замер{cat}"
+    return f"{_num(v.get('catalog'))} <span class=mut>по каталогу</span>"
+
+
+def _glb(shape, path: Path) -> str | None:
+    from build123d import export_gltf
+    try:
+        export_gltf(shape, str(path), binary=True, linear_deflection=0.1, angular_deflection=0.4)
+        return _glb_src(path)
+    except Exception:  # noqa: BLE001 — без 3D страница всё равно полезна
+        return None
+
+
+def _root_assemblies(project: Project) -> list[str]:
+    from .build import load_assembly
+    keys = list(project.assemblies())
+    inner: set[str] = set()
+    for k in keys:
+        try:
+            inner |= {sub for sub, _ in load_assembly(project, k).assembly.subassemblies}
+        except Exception:  # noqa: BLE001
+            pass
+    return [k for k in keys if k not in inner]
+
+
+def _assembly_views(project: Project, key: str, disp: Any, out_dir: Path) -> tuple[list, Any]:
+    """GLB сборки в крайних положениях ходов (кнопки «x мин / x макс») и STEP для скачивания."""
+    from build123d import export_step
+
+    from .build import assembly_compound, load_assembly, step_utf8_fix
+    la = load_assembly(project, key)
+    variants = [("", None)]
+    if la.assembly.travels:
+        hi = {k: r[1] for k, r in la.assembly.travels.items()}
+        lo = {k: r[0] for k, r in la.assembly.travels.items()}
+        names = ", ".join(la.assembly.travels)
+        variants = [(f"{names}: макс.", hi), (f"{names}: мин.", lo)]
+    views, main = [], None
+    for i, (lbl, t) in enumerate(variants):
+        comp = assembly_compound(project, key, t, cache=disp)
+        if i == 0:
+            main = comp
+            try:
+                export_step(comp, str(out_dir / f"{key}.step"))
+                step_utf8_fix(out_dir / f"{key}.step")
+            except Exception:  # noqa: BLE001
+                pass
+        src = _glb(comp, out_dir / f"{key}{'' if i == 0 else '.lo'}.glb")
+        if src:
+            views.append((lbl or "сборка", src))
+    return views, main
+
+
 def build_site(project: Project, out: Path | str = "site", build: bool = True,
                models: bool = True) -> dict[str, Any]:
     """Собрать сайт в out. build=False — не пересобирать детали (статус по манифестам)."""
+    global _BRAND
     from .ops import bom, branches_meta, status, where
 
     out = Path(out)
@@ -231,6 +360,7 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
     out.mkdir(parents=True, exist_ok=True)
     from .build import DisplayCache, part_color
 
+    _BRAND = f"{project.code} · {project.name}"
     disp = DisplayCache(project)
     st = status(project, build=build)
     branches = branches_meta(project)
@@ -239,32 +369,46 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
     summary: dict[str, Any] = {"project": project.code, "generated": dt.datetime.now(dt.timezone.utc)
                                .replace(microsecond=0).isoformat(), "parts": {}, "assemblies": {}}
 
+    def used_in(pid: str) -> str:
+        w = where(project, pid)
+        rows = [[f"<a href='../assemblies/{_e(u['assembly'])}.html'>{_e(u['name'])}</a>", _e(u["qty"]),
+                 _e(u["pinned"] or "последняя")] for u in w["used_in"]]
+        return _table(["сборка", "шт.", "ревизия"], rows) if rows else "<p class=mut>не входит в сборки</p>"
+
     # ---- детали и ревизии -------------------------------------------------
     for pid, part in parts.items():
         d = out / pid
         d.mkdir(exist_ok=True)
         if part.vendor:
-            ifs = [[f"<code>{_e(part.key)}.{_e(k)}</code>", _e(v)] for k, v in (part.interfaces or {}).items()]
-            body = (f"<h1>{_e(pid)} <span class=mut>{_e(part.name)}</span></h1><p class=mut>Покупная"
-                    f"{' · арт. ' + _e(part.article) if part.article else ''}"
-                    f"{' · ' + _e(part.seller) if part.seller else ''}</p>"
-                    f"<h2>Интерфейсы</h2>{_table(['имя', 'значение'], ifs) if ifs else '<p class=mut>нет</p>'}")
-            (d / "index.html").write_text(_page(pid, body, 1), "utf-8")
+            views = {}
+            if models:
+                try:
+                    shape, _ = disp.get(pid)
+                    views = _export_views(shape, d, "model", None, part_color(part, project))
+                except Exception:  # noqa: BLE001
+                    views = {}
+            ifs = [[f"<code>{_e(part.key)}.{_e(k)}</code>", _iface_value(v)] for k, v in (part.interfaces or {}).items()]
+            buy = [["артикул", _e(part.article or "—")], ["продавец", _e(part.seller or "—")]]
+            body = (f"<h1>{_e(pid)}<small>{_e(part.name)}</small></h1><p class=sub>Покупная деталь</p>"
+                    + (_viewer([("", _glb_src(d / views["glb"]))]) if views.get("glb") else "")
+                    + "<div class=grid>" + _card("Покупка", _kv(buy))
+                    + _card("Размеры для соседних деталей", _table(["интерфейс", "значение"], ifs) if ifs
+                            else "<p class=mut>нет</p>") + "</div>"
+                    + _card("Где стоит", used_in(pid)))
+            (d / "index.html").write_text(_page(pid, body + SWITCH_JS, 1, MODEL_VIEWER if views.get("glb") else ""),
+                                          "utf-8")
             summary["parts"][pid] = {"vendor": True, "name": part.name}
             pages += 1
             continue
         revs = project.revisions(pid)
-        w = where(project, pid)
-        used = [[f"<a href='../assemblies/{_e(u['assembly'])}.html'>{_e(u['name'])}</a>", _e(u["qty"]),
-                 _e(u["pinned"] or "последняя")] for u in w["used_in"]]
-        used_html = _table(["сборка", "шт.", "ревизия"], used) if used else "<p class=mut>не входит в сборки</p>"
+        used_html = used_in(pid)
         rows = []
         for r in revs:
             cls, head, _ = revision_verdict(project, r, revs, branches)
             rec = project.instances(pid).get(str(r.rev), {})
             rows.append([f"<a href='{r.rev}.html'>{_e(r.rev)}</a>", _e((r.manifest.get("created") or "")[:10]),
-                         f"<span class=tag>{_e(STATUS_RU.get(rec.get('status', 'released')))}</span>",
-                         _e(rec.get("made", 0)), f"<span class='{cls.replace('b-', 't-')}'>{_e(head)}</span>"])
+                         _e(STATUS_RU.get(rec.get("status", "released"))), _e(rec.get("made", 0)),
+                         f"<span class='{cls.replace('b-', 't-')}'>{_e(head)}</span>"])
         for r in revs:
             cls, head, notes = revision_verdict(project, r, revs, branches)
             m = r.manifest
@@ -282,79 +426,75 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
             s = m.get("summary") or {}
             size = " × ".join(f"{b - a:.1f}" for a, b in zip(s.get("bbox_min", []), s.get("bbox_max", [])))
             rec = project.instances(pid).get(str(r.rev), {})
-            props = [["технология", _e(m.get("tech"))], ["материал", _e(m.get("material") or "не задан")],
-                     ["толщина", _e(m.get("thickness") or "—")], ["габарит, мм", _e(size)],
-                     ["объём, мм³", _e(round(s["volume"], 1) if "volume" in s else "")],
-                     ["маркировка", _e(_marking_note(m.get("marking")))],
-                     ["геом. хэш", f"<code>{_e(m.get('geom_hash'))}</code>"],
+            props = [["изготовление", _e(TECH_RU.get(m.get("tech"), m.get("tech")))],
+                     ["материал", _e(m.get("material") or "не задан")
+                      + (f", {_e(m.get('thickness'))} мм" if m.get("thickness") else "")],
+                     ["габарит, мм", _e(size)], ["номер на детали", _e(_marking_note(m.get("marking")))],
                      ["статус", _e(STATUS_RU.get(rec.get("status", "released")))],
                      ["изготовлено / установлено", f"{_e(rec.get('made', 0))} / {_e(rec.get('installed', 0))}"],
-                     ["выпущена", _e((m.get("created") or "")[:16].replace("T", " "))],
-                     ["коммит", f"<code>{_e((m.get('source_commit') or '')[:10])}</code>"]]
-            files = [[f"<a href='{r.rev}.{_e(f)}' download>{_e(f)}</a>", _e(v.get("what"))]
-                     for f, v in m.get("files", {}).items() if f != "model_raw.step"]
-            view = ""
-            if views.get("glb"):
-                src = _glb_src(d / views["glb"])
-                view += (f"<model-viewer src='{src}' camera-controls camera-orbit='-35deg 60deg auto' shadow-intensity=0.6 "
-                         f"alt='{_e(m.get('label'))}'></model-viewer>")
-            if views.get("svg"):
-                view += f"<img src='{views['svg']}' alt='изометрия'>"
+                     ["выпущена", _e((m.get("created") or "")[:16].replace("T", " "))]]
+            tech = [["объём, мм³", _e(round(s["volume"], 1) if "volume" in s else "")],
+                    ["геометрический хэш", f"<code>{_e(m.get('geom_hash'))}</code>"],
+                    ["коммит", f"<code>{_e((m.get('source_commit') or '')[:10])}</code>"]] + ifs
+            files = "".join(f"<a href='{r.rev}.{_e(f)}' download title='{_e(v.get('what'))}'>{_e(f)}</a>"
+                            for f, v in m.get("files", {}).items() if f != "model_raw.step")
             # что изменилось относительно предыдущей ревизии той же линии (main или ветки)
             line = [x for x in revs if x.rev.branch == r.rev.branch and x.rev.number < r.rev.number]
             prev = line[-1] if line else (revs[revs.index(r) - 1] if revs.index(r) > 0 else None)
-            changes = ""
+            mv, legend, changes = [], "", ""
+            if views.get("glb"):
+                mv.append((str(r.rev), _glb_src(d / views["glb"])))
             if prev is not None:
                 rows_d = []
                 try:
                     rows_d = _diff_rows(project, pid, prev, r)
                 except Exception:  # noqa: BLE001
                     pass
-                sw = ""
-                if models and views.get("glb") and (d / f"{prev.rev}.glb").exists() and \
+                if models and mv and (d / f"{prev.rev}.glb").exists() and \
                         _diff_glb(prev, r, d / f"{r.rev}.diff.glb"):
-                    sw = (f"<div class=sw><button data-mv=mvd data-src='{_glb_src(d / f'{r.rev}.diff.glb')}' class=on>"
-                          f"разница</button><button data-mv=mvd data-src='{_glb_src(d / f'{prev.rev}.glb')}'>"
-                          f"{prev.rev}</button><button data-mv=mvd data-src='{_glb_src(d / f'{r.rev}.glb')}'>"
-                          f"{r.rev}</button></div><model-viewer id=mvd src='{_glb_src(d / f'{r.rev}.diff.glb')}' "
-                          "camera-controls camera-orbit='-35deg 60deg auto'></model-viewer>"
-                          "<p class=mut>серое — общее, зелёное — добавлено, красное — снято</p>")
-                changes = (f"<h2>Что изменилось относительно <a href='{prev.rev}.html'>{prev.rev}</a></h2>" + sw
-                           + (_table(["", f"{prev.rev} → {r.rev}"], rows_d) if rows_d else
-                              "<p class=mut>геометрия та же (ревизия из-за маркировки, материала или ветки)</p>"))
+                    mv = [(f"что изменилось с {prev.rev}", _glb_src(d / f"{r.rev}.diff.glb")), mv[0],
+                          (str(prev.rev), _glb_src(d / f"{prev.rev}.glb"))]
+                    legend = "серое — без изменений, зелёное — добавлено, красное — снято"
+                changes = _card(f"Изменения с <a href='{prev.rev}.html'>{prev.rev}</a>",
+                                _table(["", f"{prev.rev} → {r.rev}"], rows_d) if rows_d else
+                                "<p class=mut>форма та же: ревизия из-за номера, материала или ветки</p>")
             qr = ""
             if project.config.get("viewer_url"):
                 url = f"{str(project.config['viewer_url']).rstrip('/')}/{pid}/{r.rev}.html"
-                qr = f"<div class=qr>{_qr_svg(url)}<br>QR этой страницы</div>"
+                qr = f"<div class=qr>{_qr_svg(url)}QR этой страницы</div>"
             nav = " · ".join(f"<a href='{x.rev}.html'>{x.rev}</a>" if x is not r else f"<b>{x.rev}</b>" for x in revs)
-            body = (f"<div class='banner {cls}'>{_e(head)}"
-                    + "".join(f"<p>{n}</p>" for n in notes) + "</div>" + qr
-                    + f"<h1>{_e(m.get('label'))}</h1><p class=mut>{_e(m.get('name'))} · ревизии: {nav}</p>"
-                    + (f"<div class=view>{view}</div>" if view else "") + changes
-                    + f"<h2>Свойства</h2>{_table(['', ''], props)}"
-                    f"<h2>Интерфейсы при выпуске</h2>{_table(['имя', 'значение'], ifs) if ifs else '<p class=mut>нет</p>'}"
-                    f"<h2>Где стоит</h2>{used_html}"
-                    f"<h2>Файлы</h2>{_table(['файл', ''], files)}")
+            body = (f"<div class='banner {cls}'>{_e(head)}" + "".join(f"<p>{n}</p>" for n in notes) + "</div>"
+                    + qr + f"<h1>{_e(m.get('label'))}<small>{_e(m.get('name'))}</small></h1>"
+                    + f"<p class=sub>ревизии: {nav} · <a href='index.html'>история</a></p>"
+                    + _viewer(mv, legend)
+                    + (f"<section class='card files'><h2>Файлы для изготовления</h2>{files}</section>" if files else "")
+                    + "<div class=grid>" + _card("Деталь", _kv(props)) + (changes or _card("Где стоит", used_html))
+                    + "</div>" + (_card("Где стоит", used_html) if changes else "")
+                    + _card("", "<details><summary>Технические подробности</summary>" + _kv(tech) + "</details>"))
             (d / f"{r.rev}.html").write_text(_page(m.get("label", pid), body + SWITCH_JS, 1,
-                                                   MODEL_VIEWER if views.get('glb') else ""), "utf-8")
+                                                   MODEL_VIEWER if mv else ""), "utf-8")
             pages += 1
         ps = st["parts"].get(pid)
         tag, tcls = STATE_TAG.get(ps.state if ps else "new", ("", ""))
         latest = project.latest(pid, suffix=None)
-        body = (f"<h1>{_e(pid)} <span class=mut>{_e(part.name)}</span></h1>"
-                f"<p><span class='tag {tcls}'>{_e(tag)}</span> {_e(part.tech)} · {_e(part.material or 'материал не задан')}"
-                + (f" · <a href='{latest.rev}.html'>последняя {latest.rev}</a>" if latest else "") + "</p>"
-                + (f"<p class=t-bad>{_e(ps.error)}</p>" if ps and ps.error else "")
-                + f"<h2>История</h2>{_table(['ревизия', 'дата', 'статус', 'изг.', ''], rows) if rows else '<p class=mut>ещё не выпускалась</p>'}"
-                f"<h2>Где стоит</h2>{used_html}")
-        (d / "index.html").write_text(_page(pid, body, 1), "utf-8")
+        head_mv = [("", _glb_src(d / f"{latest.rev}.glb"))] if latest and (d / f"{latest.rev}.glb").exists() else []
+        body = (f"<h1>{_e(pid)}<small>{_e(part.name)}</small></h1>"
+                f"<p class=sub><span class='tag {tcls}'>{_e(tag)}</span> · {_e(TECH_RU.get(part.tech, part.tech))} · "
+                f"{_e(part.material or 'материал не задан')}"
+                + (f" · <a href='{latest.rev}.html'>последняя ревизия {latest.rev}</a>" if latest else "") + "</p>"
+                + (f"<div class='banner b-bad'>{_e(ps.error)}</div>" if ps and ps.error else "")
+                + _viewer(head_mv)
+                + _card("Ревизии", _table(["ревизия", "дата", "статус", "изготовлено", ""], rows) if rows
+                        else "<p class=mut>ещё не выпускалась</p>")
+                + _card("Где стоит", used_html))
+        (d / "index.html").write_text(_page(pid, body + SWITCH_JS, 1, MODEL_VIEWER if head_mv else ""), "utf-8")
         pages += 1
         summary["parts"][pid] = {**(ps.to_json() if ps else {}), "revisions": [str(r.rev) for r in revs]}
 
     # ---- сборки -----------------------------------------------------------
     ad = out / "assemblies"
     ad.mkdir(exist_ok=True)
-    asm_rows = []
+    asm_rows, comps = [], {}
     for key, ast in st["assemblies"].items():
         tag, tcls = STATE_TAG.get(ast.state, (ast.state, ""))
         try:
@@ -364,38 +504,62 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
         brows = [[f"<a href='../{_e(r['part'])}/{_e(r['rev']) + '.html' if r['rev'].startswith('r') else 'index.html'}'>"
                   f"{_e(r['label'])}</a>", _e(r["name"]), _e(r["qty"]), _e(r["material"] or r["article"]),
                   _e(r["status"])] for r in rows]
-        body = (f"<h1>{_e(ast.name)} <span class=mut>{_e(key)}</span></h1><p><span class='tag {tcls}'>{_e(tag)}</span></p>"
-                + "".join(f"<p class=t-warn>{_e(x)}</p>" for x in ast.reasons)
-                + f"<h2>Спецификация</h2>{_table(['обозначение', 'наименование', 'шт.', 'материал / артикул', 'статус'], brows)}")
-        (ad / f"{key}.html").write_text(_page(ast.name, body, 1), "utf-8")
+        views = []
+        if models:
+            try:
+                views, comps[key] = _assembly_views(project, key, disp, ad)
+            except Exception as e:  # noqa: BLE001
+                ast.reasons = ast.reasons + [f"3D не собралась: {e}"]
+        step = f"<a href='{key}.step' download>{_e(key)}.step</a>" if (ad / f"{key}.step").exists() else ""
+        body = (f"<h1>{_e(ast.name)}<small>сборка {_e(key)}</small></h1>"
+                f"<p class=sub><span class='tag {tcls}'>{_e(tag)}</span></p>"
+                + "".join(f"<div class='banner b-warn'>{_e(x)}</div>" for x in ast.reasons)
+                + _viewer(views, "номера деталей видны на самих деталях")
+                + (f"<section class='card files'><h2>Скачать</h2>{step}</section>" if step else "")
+                + _card("Спецификация", _table(["обозначение", "наименование", "шт.", "материал / артикул", "статус"],
+                                               brows)))
+        (ad / f"{key}.html").write_text(_page(ast.name, body + SWITCH_JS, 1, MODEL_VIEWER if views else ""), "utf-8")
         pages += 1
-        asm_rows.append([f"<a href='assemblies/{_e(key)}.html'>{_e(ast.name)}</a>",
-                         f"<span class='{tcls}'>{_e(tag)}</span>"])
+        asm_rows.append([f"<a href='assemblies/{_e(key)}.html'>{_e(ast.name)}</a>", _e(len(rows)),
+                         f"<span class='tag {tcls}'>{_e(tag)}</span>"])
         summary["assemblies"][key] = ast.to_json()
 
-    # ---- главная ----------------------------------------------------------
-    by_node: dict[str, list[str]] = {}
-    for pid, part in parts.items():
-        by_node.setdefault(part.pn.node, []).append(pid)
-    tree = ""
-    for node in sorted(by_node):
-        rows = []
-        for pid in sorted(by_node[node]):
-            part = parts[pid]
-            if part.vendor:
-                rows.append([f"<a href='{pid}/index.html'>{_e(pid)}</a>", _e(part.name), "<span class=mut>покупная</span>", ""])
-                continue
-            ps = st["parts"].get(pid)
-            tag, tcls = STATE_TAG.get(ps.state if ps else "new", ("", ""))
-            latest = project.latest(pid, suffix=None)
-            rows.append([f"<a href='{pid}/index.html'>{_e(pid)}</a>", _e(part.name),
-                         f"<a href='{pid}/{latest.rev}.html'>{latest.rev}</a>" if latest else "—",
-                         f"<span class='{tcls}'>{_e(tag)}</span>"])
-        tree += f"<h2>{_e(node)} · {_e(project.nodes.get(node, ''))}</h2>" + _table(["деталь", "", "ревизия", "состояние"], rows)
-    body = (f"<h1>{_e(project.name)} <span class=mut>{_e(project.code)}</span></h1>"
-            f"<p class=mut>ветка {_e(st['branch'])} · собрано {_e(summary['generated'][:16].replace('T', ' '))} UTC</p>"
-            + (f"<h2>Сборки</h2>{_table(['сборка', 'состояние'], asm_rows)}" if asm_rows else "") + tree)
-    (out / "index.html").write_text(_page(project.name, body, 0), "utf-8")
+    # ---- главная: 3D проекта целиком и по узлам, все детали одной таблицей --
+    hero = []
+    roots = [k for k in _root_assemblies(project) if k in comps]
+    if models and roots:
+        from build123d import Compound
+        whole = comps[roots[0]] if len(roots) == 1 else Compound(children=[comps[k] for k in roots])
+        src = _glb(whole, out / "project.glb")
+        if src:
+            hero.append(("весь проект", src))
+        for node, shapes in sorted(_part_nodes(whole).items()):
+            src = _glb(Compound(children=shapes), out / f"node-{node}.glb")
+            if src:
+                hero.append((f"{node} · {project.nodes.get(node, '')}", src))
+    prow = []
+    for pid in sorted(parts, key=lambda x: (parts[x].pn.node, parts[x].vendor, x)):
+        part = parts[pid]
+        node = f"{_e(part.pn.node)} <span class=mut>{_e(project.nodes.get(part.pn.node, ''))}</span>"
+        if part.vendor:
+            prow.append([f"<a href='{pid}/index.html'>{_e(pid)}</a>", _e(part.name), node,
+                         f"покупная{' · ' + _e(part.article) if part.article else ''}", "", ""])
+            continue
+        ps = st["parts"].get(pid)
+        tag, tcls = STATE_TAG.get(ps.state if ps else "new", ("", ""))
+        latest = project.latest(pid, suffix=None)
+        prow.append([f"<a href='{pid}/index.html'>{_e(pid)}</a>", _e(part.name), node,
+                     f"{_e(TECH_RU.get(part.tech, part.tech))} · {_e(part.material or '—')}",
+                     f"<a href='{pid}/{latest.rev}.html'>{latest.rev}</a>" if latest else "—",
+                     f"<span class='tag {tcls}'>{_e(tag)}</span>"])
+    body = (f"<h1>{_e(project.name)}<small>{_e(project.code)}</small></h1>"
+            f"<p class=sub>{len(parts)} деталей · ветка {_e(st['branch'])} · обновлено "
+            f"{_e(summary['generated'][:16].replace('T', ' '))} UTC</p>"
+            + (f"<div id=model>{_viewer(hero, 'вращать — мышью или пальцем, узлы — кнопками сверху')}</div>" if hero else "")
+            + _card("Детали", _table(["обозначение", "наименование", "узел", "изготовление", "ревизия", "состояние"],
+                                     prow), "parts")
+            + (_card("Сборки", _table(["сборка", "позиций", "состояние"], asm_rows), "asm") if asm_rows else ""))
+    (out / "index.html").write_text(_page(project.name, body + SWITCH_JS, 0, MODEL_VIEWER if hero else ""), "utf-8")
     pages += 1
     from .ops import to_jsonable
     (out / "status.json").write_text(json.dumps(to_jsonable(summary), ensure_ascii=False, indent=2), "utf-8")

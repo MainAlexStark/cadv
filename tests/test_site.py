@@ -1,3 +1,4 @@
+from pathlib import Path
 import ezdxf
 
 from cadv import ops
@@ -40,6 +41,11 @@ def test_site_pages_and_banners(frezer):
     assert (out / "FRZ-Z-01" / "r2.glb").exists() and (out / "FRZ-Z-01" / "r2.svg").exists()
     assert any((out / "assemblies").glob("*.html"))
     assert res["pages"] >= 4
+    # 3D: покупные, каждая сборка (со STEP), проект целиком и каждый узел
+    assert any((out / "assemblies").glob("*.glb")) and any((out / "assemblies").glob("*.step"))
+    index = (out / "index.html").read_text()
+    assert (out / "project.glb").exists() and "весь проект" in index
+    assert (out / "node-Z.glb").exists() and "Z · " in index
 
 
 def test_publish_rsyncs_built_site(frezer, monkeypatch):
@@ -201,3 +207,21 @@ def test_deploy_default_domain_is_sslip_without_terminal(tmp_path):
     (work / "deploy" / "cadv-viewer.env").write_text("CADV_VIEWER_PUBLIC_URL=https://cad.example.com\n")
     out = subprocess.run(["bash", str(work / "probe.sh")], capture_output=True, text=True, env=env, check=True)
     assert "DOMAIN=cad.example.com" in out.stdout
+
+
+def test_site_vendor_parts_in_3d(tmp_path):
+    """Покупные с моделью (vendor/<KEY>/part.py) видны в 3D и сами по себе, и в изделии."""
+    import shutil
+    import subprocess
+
+    root = tmp_path / "slider"
+    shutil.copytree(Path(__file__).resolve().parent.parent / "examples" / "slider", root)
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+    p = Project(root)
+    build_site(p, "site", build=False)
+    out = root / "site"
+    for pid in ("SLD-R-P01", "SLD-R-P02", "SLD-D-P01"):
+        assert (out / pid / "model.glb").exists(), pid
+        assert "model-viewer" in (out / pid / "index.html").read_text()
+    assert "по каталогу" in (out / "SLD-R-P01" / "index.html").read_text()
+    assert (out / "node-R.glb").exists() and (out / "assemblies" / "slider.lo.glb").exists()
