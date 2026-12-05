@@ -73,11 +73,13 @@ def cmd_measure(a, p):
 
 
 def cmd_build(a, p):
-    from .build import build_part, export_assembly
-    targets = [a.target] if a.target else [pid for pid, x in p.parts().items() if not x.vendor]
+    from .build import DisplayCache, build_part, export_assembly
+    travel = {k: float(v) for k, v in _kv(a.travel).items()} if a.travel else None
+    targets = [a.target] if a.target else [pid for pid, x in p.parts().items() if not x.vendor] + list(p.assemblies())
+    cache = DisplayCache(p)
     for t in targets:
         if t in p.assemblies():
-            path = export_assembly(p, t)
+            path = export_assembly(p, t, travel, cache)
             print(f"сборка {t} → {path.relative_to(p.root)}")
             continue
         res = build_part(p, p.part(t))
@@ -154,7 +156,10 @@ def cmd_release(a, p):
         print(f"  файлы: {res.path.relative_to(p.root)}/ ({', '.join(res.manifest['files'])})")
         if res.manifest.get("marking"):
             mk = res.manifest["marking"]
-            print(f"  маркировка «{mk['text']}» на грани {mk['face']}, высота {mk['height']} мм")
+            if mk.get("method") == "marker":
+                print(f"  номер «{mk['text']}» пишется маркером")
+            else:
+                print(f"  маркировка «{mk['text']}» на грани {mk['face']}, высота {mk['height']} мм")
 
 
 def cmd_bom(a, p):
@@ -290,8 +295,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("value")
     s.set_defaults(fn=cmd_measure)
 
-    s = sub.add_parser("build", help="собрать деталь/сборку в build/")
+    s = sub.add_parser("build", help="собрать деталь/сборку в build/ (без аргумента — все детали и сборки)")
     s.add_argument("target", nargs="?")
+    s.add_argument("--travel", nargs="*", help="положение ходов для сборки: z=230 (по умолчанию — верх)")
     s.set_defaults(fn=cmd_build)
 
     s = sub.add_parser("status", help="что изменилось и что устарело")

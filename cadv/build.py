@@ -229,15 +229,149 @@ def assembly_shapes(project: Project, la: LoadedAssembly, travel: dict[str, floa
     return out
 
 
-def export_assembly(project: Project, key: str, travel: dict[str, float] | None = None) -> Path:
+# Цвета деталей в выгрузке сборки: свои детали — различимая палитра (стабильно по номеру),
+# покупные — серый металл. Переопределить: color: "#d08030" или имя в part.yaml.
+PALETTE = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948",
+           "#b07aa1", "#ff9da7", "#9c755f", "#3b8bc2", "#d37295", "#8cd17d"]
+VENDOR_COLOR = "#a0a4a8"
+
+
+def part_color(part: Part):
+    from build123d import Color
+
+    want = (part.meta or {}).get("color")
+    if want:
+        return Color(int(want[1:], 16)) if str(want).startswith("#") else Color(str(want))
+    if part.vendor:
+        return Color(int(VENDOR_COLOR[1:], 16))
+    h = int(hashlib.sha1(part.id.encode()).hexdigest(), 16)
+    return Color(int(PALETTE[h % len(PALETTE)][1:], 16))
+
+
+class DisplayCache:
+    """Геометрия для показа: выпущенная ревизия с маркировкой (model.step), если рабочая
+    геометрия с ней совпадает; иначе рабочая сборка детали с пометкой «не выпущена»."""
+
+    def __init__(self, project: Project):
+        self.project = project
+        self._cache: dict[tuple[str, str | None], tuple[Shape | None, str]] = {}
+
+    def get(self, part_id: str, pinned: Rev | None = None) -> tuple[Shape | None, str]:
+        key = (part_id, str(pinned) if pinned else None)
+        if key in self._cache:
+            return self._cache[key]
+        part = self.project.part(part_id)
+        name = f"{part.pn} {part.name}"
+        if part.vendor:
+            res = build_part(self.project, part, write=False)
+            out = (res.shape, name)
+        else:
+            rev = self.project.revision(part_id, pinned) if pinned else self.project.latest(part_id)
+            shape = None
+            if rev is not None and not pinned:
+                res = build_part(self.project, part, write=False)
+                if res.geom_hash != rev.manifest.get("geom_hash"):
+                    shape, rev = res.shape, None  # изменена после выпуска
+            if rev is not None:
+                step = rev.path / "model.step"
+                shape = import_step(str(step if step.exists() else rev.path / "model_raw.step"))
+                name = f"{part.pn.with_rev(rev.rev)} {part.name}"
+            else:
+                if shape is None:
+                    shape = build_part(self.project, part, write=False).shape
+                name = f"{part.pn} (не выпущена) {part.name}"
+            out = (shape, name)
+        self._cache[key] = out
+        return out
+
+
+def default_travel(la: "LoadedAssembly", travel: dict[str, float] | None) -> dict[str, float]:
+    """Ходы для показа: заданные, иначе верхнее значение диапазона."""
+    travel = travel or {}
+    return {k: float(travel.get(k, rng[1])) for k, rng in la.assembly.travels.items()}
+
+
+def assembly_compound(project: Project, key: str, travel: dict[str, float] | None = None,
+                      cache: DisplayCache | None = None, _seen: tuple[str, ...] = (),
+                      _placed: set | None = None) -> Compound:
+    """Дерево сборки для STEP: вложенные сборки (include) — узлы, детали — с именем
+    «номер.ревизия название» и цветом. Деталь, поставленная на одно место в двух узлах
+    (bom=False для проверок), выгружается один раз."""
+    if key in _seen:
+        raise ProjectError(f"Циклическое включение сборок: {' → '.join(_seen + (key,))}")
+    cache = cache or DisplayCache(project)
+    placed = set() if _placed is None else _placed
     la = load_assembly(project, key)
-    shapes = assembly_shapes(project, la, travel or {})
+    t = {**(travel or {}), **default_travel(la, travel)}
+    children: list[Shape] = []
+    for inst in la.assembly.instances:
+        shape, name = cache.get(inst.part_id, inst.pinned)
+        if shape is None:
+            continue
+        moved = shape.moved(inst.location(t))
+        c = moved.bounding_box().center()
+        sig = (inst.part_id, round(c.X, 1), round(c.Y, 1), round(c.Z, 1))
+        if sig in placed:
+            continue
+        placed.add(sig)
+        moved.label = name + (f" [{inst.name}]" if inst.name else "")
+        moved.color = part_color(project.part(inst.part_id))
+        children.append(moved)
+    for sub, n in la.assembly.subassemblies:
+        for _ in range(n):
+            children.append(assembly_compound(project, sub, t, cache, _seen + (key,), placed))
+    return Compound(label=la.assembly.name, children=children)
+
+
+def step_utf8_fix(path: Path) -> None:
+    """Кириллица в метках STEP по стандарту (\\X2\\…\\X0\\): иначе Fusion показывает кракозябры."""
+    import re
+
+    txt = path.read_text(encoding="utf-8", errors="surrogateescape")
+
+    def fix(run: str) -> str:
+        try:
+            return run.encode("latin-1").decode("utf-8")  # OCCT пишет UTF-8 байты как latin-1
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            return run
+
+    def enc(m) -> str:
+        return "\\X2\\" + "".join(f"{ord(c):04X}" for c in fix(m.group(0))) + "\\X0\\"
+
+    path.write_text(re.sub(r"[^\x00-\x7f]+", enc, txt), encoding="ascii", errors="replace")
+
+
+def export_assembly(project: Project, key: str, travel: dict[str, float] | None = None,
+                    cache: DisplayCache | None = None) -> Path:
+    """build/assemblies/<сборка>.step — дерево с именами, цветами и номерами на деталях."""
+    comp = assembly_compound(project, key, travel, cache)
     out = project.root / "build" / "assemblies"
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"{key}.step"
-    comp = Compound(children=[s for _, s in shapes]) if shapes else Compound()
     export_step(comp, str(path))
+    step_utf8_fix(path)
     return path
+
+
+def assemblies_using(project: Project, part_id: str) -> list[str]:
+    """Сборки, где стоит деталь, и все сборки, которые их включают."""
+    direct, parents = set(), {}
+    for k in project.assemblies():
+        try:
+            la = load_assembly(project, k)
+        except (BuildError, ProjectError):
+            continue
+        if any(i.part_id == part_id for i in la.assembly.instances):
+            direct.add(k)
+        for sub, _ in la.assembly.subassemblies:
+            parents.setdefault(sub, set()).add(k)
+    out, todo = set(direct), list(direct)
+    while todo:
+        for p in parents.get(todo.pop(), ()):
+            if p not in out:
+                out.add(p)
+                todo.append(p)
+    return sorted(out)
 
 
 def part_number_of(text: str) -> str:

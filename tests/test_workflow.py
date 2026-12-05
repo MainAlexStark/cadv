@@ -193,3 +193,33 @@ def test_mcp_tools(frezer):
     out = json.loads(tools["release"]("FRZ-Z-02"))
     assert out["created"] and out["rev"] == "r1"
     assert json.loads(tools["part_history"]("FRZ-Z-02"))[0]["rev"] == "r1"
+
+
+def test_mill_gcode_and_marker(frezer):
+    r1 = ops.release(frezer, "FRZ-Z-01")
+    assert "engrave.nc" in r1.manifest["files"] and (r1.path / "engrave.nc").exists()
+    y = frezer.part("FRZ-Z-01").path / "part.yaml"
+    write(y, y.read_text().replace("marking:", "marking:\n  method: marker", 1))
+    p = Project(frezer.root)
+    r2 = ops.release(p, "FRZ-Z-01", force=True)
+    assert r2.manifest["marking"] == {"method": "marker", "text": "FRZ-Z-01 r2"}
+    assert "engrave.nc" not in r2.manifest["files"] and "chosen" not in y.read_text()
+    assert not any("маркировка" in i.message for i in ops.check(Project(frezer.root)))
+
+
+def test_assembly_step_tree_colors_numbers(frezer):
+    from build123d import import_step
+
+    r = ops.release(frezer, "FRZ-Z-01")
+    assert "сборки обновлены" in r.message  # выгрузка сама после выпуска
+    step = frezer.root / "build" / "assemblies" / "frame.step"
+    assert step.exists()
+    txt = step.read_text("ascii")
+    assert "COLOUR_RGB" in txt and "\\X2\\" in txt  # цвета и кириллица по стандарту STEP
+    assert "'FRZ-Z-01.r1 " in txt  # выпущенная — с ревизией
+    assert "'FRZ-X-01 (\\X2\\043D0435\\X0\\ " in txt  # «не выпущена»
+    assert "\\X2\\041E0441044C\\X0\\ Z" in txt  # вложенная сборка «Ось Z» — узел дерева
+    top = import_step(str(step))
+    # плита с номером: в сборке стоит model.step с гравировкой
+    z01 = next(s for s in top.solids() if abs(s.volume - r.manifest["summary"]["volume"]) < 30)
+    assert z01.volume < r.manifest["summary"]["volume"]
