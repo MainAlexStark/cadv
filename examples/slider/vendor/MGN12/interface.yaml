@@ -1,0 +1,9 @@
+number: SLD-R-P01
+name: Рельс MGN12, 400 мм
+article: MGN12-400
+seller: Ozon
+interfaces:
+  rail_w: {catalog: 12.0}
+  rail_h: {catalog: 8.0}
+  hole_pitch: {catalog: 25.0}
+  hole_d: {catalog: 3.5}

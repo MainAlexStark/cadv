@@ -1,0 +1,6 @@
+name: Площадка каретки
+tech: laser
+material: Сталь 3
+thickness: 3
+marking:
+  face: auto

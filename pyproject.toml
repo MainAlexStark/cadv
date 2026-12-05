@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cadv"
-version = "0.1.0"
+version = "0.3.0"
 description = "Система учёта версий для CAD-проектов на build123d: номера, ревизии, интерфейсы, маркировка, ветки"
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
-dependencies = ["build123d>=0.9", "PyYAML>=6", "segno>=1.5"]
+dependencies = ["build123d>=0.9", "PyYAML>=6", "segno>=1.5", "mcp>=1.2"]
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.2"]
+mcp = []  # оставлено для совместимости: mcp теперь в основных зависимостях
 dev = ["pytest>=8", "ezdxf>=1.1"]
 
 [project.scripts]

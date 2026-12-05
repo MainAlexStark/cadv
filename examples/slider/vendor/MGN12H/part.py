@@ -1,0 +1,8 @@
+"""Упрощённая модель каретки MGN12H: блок над рельсом (низ — на 3 мм выше низа рельса)."""
+from build123d import *
+from cadv import iface
+
+H = iface("MGN12H.height")
+block = Pos(0, 0, 3 + (H - 3) / 2) * Box(iface("MGN12H.block_l"), iface("MGN12H.block_w"), H - 3)
+block -= Pos(0, 0, 3 + 4) * Box(iface("MGN12H.block_l"), iface("MGN12.rail_w") + 1, 8.5)  # паз под рельс
+part = block

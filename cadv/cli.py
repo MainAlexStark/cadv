@@ -254,9 +254,24 @@ def cmd_site(a, p):
     print(f"Сайт: {res['out']}/index.html — {res['pages']} страниц, деталей {res['parts']}, сборок {res['assemblies']}")
 
 
-def cmd_mcp(a, p):
+def cmd_publish(a, p):
+    import subprocess
+
+    from .site import publish
+    try:
+        res = publish(p, a.to, build=not a.no_build)
+    except ValueError as e:
+        raise SystemExit(f"cadv: {e}")
+    except subprocess.CalledProcessError as e:
+        raise SystemExit(f"cadv: заливка не удалась ({' '.join(map(str, e.cmd[:2]))}…): проверьте ssh-доступ к VPS")
+    if a.json:
+        return _print_json(res)
+    print(f"Залито {res['pages']} страниц → {res['published']}" + (f"\n  {res['url']}/" if res.get("url") else ""))
+
+
+def cmd_mcp(a, _p):
     from .mcp_server import serve
-    serve(p.root)
+    serve(Path(a.root))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -358,8 +373,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-models", action="store_true", help="без 3D/SVG (быстро)")
     s.set_defaults(fn=cmd_site)
 
+    s = sub.add_parser("publish", help="собрать сайт и залить на VPS просмотрщика (viewer/deploy.sh)")
+    s.add_argument("--to", help="user@host:/путь/sites/<код> (по умолчанию viewer_publish из project.yaml)")
+    s.add_argument("--no-build", action="store_true", help="не пересобирать детали, статус по манифестам")
+    s.set_defaults(fn=cmd_publish)
+
     s = sub.add_parser("mcp", help="запустить MCP-сервер (stdio) для Claude")
-    s.set_defaults(fn=cmd_mcp)
+    s.set_defaults(fn=cmd_mcp, needs_project=False)  # проект может создать сам Claude (project_init)
     return ap
 
 

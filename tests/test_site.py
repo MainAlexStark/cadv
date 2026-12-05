@@ -40,3 +40,36 @@ def test_site_pages_and_banners(frezer):
     assert (out / "FRZ-Z-01" / "r2.glb").exists() and (out / "FRZ-Z-01" / "r2.svg").exists()
     assert any((out / "assemblies").glob("*.html"))
     assert res["pages"] >= 4
+
+
+def test_publish_rsyncs_built_site(frezer, monkeypatch):
+    import subprocess
+
+    import pytest
+
+    from cadv.site import publish
+
+    with pytest.raises(ValueError, match="viewer_publish"):
+        publish(frezer, build=False)
+    calls, real_run = [], subprocess.run
+
+    def fake_run(cmd, *a, **kw):  # git оставляем настоящим, ssh/rsync — перехватываем
+        if cmd[0] in ("ssh", "rsync", "scp"):
+            calls.append(cmd)
+            return None
+        return real_run(cmd, *a, **kw)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    res = publish(frezer, "deploy@vps:/opt/cadv/viewer/sites/frz", build=False)
+    assert calls[0] == ["ssh", "deploy@vps", "mkdir", "-p", "/opt/cadv/viewer/sites/frz/"]
+    assert calls[1][-1] == "deploy@vps:/opt/cadv/viewer/sites/frz/" and calls[1][0] in ("rsync", "scp")
+    assert (frezer.root / "build" / "site" / "index.html").exists() and res["pages"] > 1
+
+
+def test_viewer_deploy_script_is_valid_bash():
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "viewer"
+    subprocess.run(["bash", "-n", str(root / "deploy.sh")], check=True)
+    for f in ("docker-compose.yaml", "Caddyfile", "deploy/cadv-viewer.env.example"):
+        assert (root / f).exists()
