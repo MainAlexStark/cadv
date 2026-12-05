@@ -6,11 +6,13 @@
 #
 #   ./deploy.sh cad.example.com     развернуть
 #   ./deploy.sh                     то же, домен спросит
+#   ./deploy.sh new-project FRZ     git-репозиторий проекта + сайт на frz.cad.example.com
 #   ./deploy.sh update              обновить
-#   ./deploy.sh publish-target      куда заливать сайты (для project.yaml)
 #
-# Сайт проекта собирается на рабочей машине (`cadv site`), заливается
-# `cadv publish` по ssh в ./sites/<код>/ — сервер build123d не нужен.
+# Проекты хранятся здесь же: ./repos/<код>.git — обычный git-remote по ssh.
+# После push в main хук собирает сайт проекта (образ cadv-builder) в
+# ./sites/<код>/, и он открывается на <код>.<домен>. Нужна wildcard
+# DNS-запись: A  *.cad.example.com → IP этого VPS (см. README).
 
 APP="cadv-viewer"
 PREFIX="CADV_VIEWER"
@@ -18,8 +20,9 @@ PORT="8080"
 APP_DNS_HINT="(например cad.example.com)"
 
 USAGE_EXTRA='
-Пароль на просмотр (по умолчанию открыт): CADV_VIEWER_PASSWORD=… ./deploy.sh <домен>
-Заливка сайта с рабочей машины: cadv publish (адрес — ./deploy.sh publish-target).'
+DNS: две A-записи на IP этого VPS — сам домен (cad.example.com) и wildcard
+для проектов (*.cad.example.com). Есть IPv6 — ещё две AAAA так же.
+Пароль на просмотр (по умолчанию открыт): CADV_VIEWER_PASSWORD=… ./deploy.sh <домен>'
 
 # prepare_extra — то, без чего именно этот сервер не поднимется.
 #
@@ -28,11 +31,8 @@ USAGE_EXTRA='
 # auth.caddy — пустой или с basic_auth: Caddyfile не умеет условий,
 # а держать два Caddyfile значило бы править оба при каждом изменении.
 prepare_extra() {
-  mkdir -p sites
-  [ -f sites/index.html ] || cat > sites/index.html <<'INDEX'
-<!DOCTYPE html><meta charset=utf-8><title>cadv</title>
-<p style="font:16px sans-serif;margin:40px">Просмотрщик ревизий cadv. Проекты заливаются командой <code>cadv publish</code>.</p>
-INDEX
+  mkdir -p sites repos
+  write_index
   local pw
   pw="$(env_get "${PREFIX}_PASSWORD")"
   [ -n "$pw" ] || pw="$(printenv "${PREFIX}_PASSWORD" || true)"
@@ -45,6 +45,114 @@ INDEX
   else
     printf '# без пароля: просмотрщик открыт\n' > deploy/auth.caddy
   fi
+}
+
+# ── проекты: git-репозиторий на этом VPS + сайт на поддомене ──────────
+#
+# Почему отдельные блоки на каждый поддомен, а не один wildcard-сертификат:
+# wildcard у Let's Encrypt выдаётся только через DNS-challenge, а для него
+# общий Caddy пришлось бы пересобрать с плагином DNS-провайдера и отдать
+# ему API-токен регистратора — ради одного сервера менять прокси всех.
+# Обычный сертификат на frz.cad.example.com Caddy получает сам (HTTP-01),
+# а wildcard-запись в DNS избавляет от похода к регистратору на каждый проект.
+
+projects() { env_get "${PREFIX}_PROJECTS"; }
+
+# caddy_extra — блоки поддоменов проектов внутри маркеров этого сервера.
+caddy_extra() {
+  local code
+  for code in $(projects); do
+    printf '%s.%s {\n' "$code" "$DOMAIN"
+    printf '    reverse_proxy %s:%s {\n' "$APP" "$PORT"
+    printf '        header_up X-Cadv-Project %s\n' "$code"
+    printf '    }\n'
+    printf '}\n'
+  done
+}
+
+# write_index — главная страница домена: список проектов.
+write_index() {
+  local code
+  {
+    printf '<!DOCTYPE html><meta charset=utf-8><meta name=viewport content="width=device-width">'
+    printf '<title>cadv</title><body style="font:16px sans-serif;margin:40px">'
+    printf '<h1>Проекты cadv</h1><ul>'
+    for code in $(projects); do
+      printf '<li><a href="https://%s.%s/">%s</a>' "$code" "$DOMAIN" "$(echo "$code" | tr a-z A-Z)"
+    done
+    printf '</ul>'
+    [ -n "$(projects)" ] || printf '<p>Проектов пока нет: ./deploy.sh new-project КОД на сервере.'
+  } > sites/index.html
+}
+
+install_hooks() {
+  local repo
+  for repo in repos/*.git; do
+    [ -d "$repo" ] || continue
+    cp hooks/post-receive hooks/cadv-build-site "$repo/hooks/"
+    git -C "$repo" config cadv.sites "$(pwd)/sites"
+  done
+}
+
+git_remote_url() {
+  printf 'ssh://%s@%s%s/repos/%s.git' "$(id -un)" "$DOMAIN" "$(pwd)" "$1"
+}
+
+cmd_new_project() {
+  [ -f "$ENV_FILE" ] || die "сначала разверните просмотрщик: ./deploy.sh <домен>"
+  DOMAIN="$(env_get "${PREFIX}_PUBLIC_URL" | sed 's#^https\?://##')"
+  local code="${1:-}"
+  [ -n "$code" ] || die "укажите код проекта: ./deploy.sh new-project FRZ"
+  code="$(echo "$code" | tr A-Z a-z)"
+  case "$code" in
+    *[!a-z0-9-]*|-*) die "код проекта — латиница, цифры и дефис: «$1»" ;;
+  esac
+
+  local repo="repos/${code}.git"
+  if [ -d "$repo" ]; then
+    say "репозиторий $repo уже есть — оставляю как есть"
+  else
+    step "репозиторий ${repo}"
+    git init -q --bare -b main "$repo"
+    git -C "$repo" config cadv.code "$code"
+    git -C "$repo" config cadv.branch main
+    # Ревизии — история изготовления: переписанный main означал бы,
+    # что выгравированный на детали номер указывает в никуда.
+    git -C "$repo" config receive.denyNonFastForwards true
+  fi
+  install_hooks
+  mkdir -p "sites/${code}"
+  [ -f "sites/${code}/index.html" ] || printf '<!DOCTYPE html><meta charset=utf-8><p style="font:16px sans-serif;margin:40px">Сайт появится после первого push в main.\n' > "sites/${code}/index.html"
+
+  case " $(projects) " in
+    *" ${code} "*) ;;
+    *) env_set "${PREFIX}_PROJECTS" "$(echo "$(projects) ${code}" | xargs)" ;;
+  esac
+  write_index
+
+  step "поддомен ${code}.${DOMAIN}"
+  caddy_vhost
+  DOMAIN="${code}.${DOMAIN}" wait_health || say "поддомен не ответил: проверьте wildcard-запись *.${DOMAIN} → IP этого VPS (dig +short ${code}.${DOMAIN})"
+
+  cat <<NEWPROJ
+
+Проект ${code} готов. На рабочей машине, в папке проекта, скажите Claude:
+  «подключи проект к серверу $(git_remote_url "$code"), сайт https://${code}.${DOMAIN}»
+или вручную:
+  git remote add origin $(git_remote_url "$code") && git push -u origin --all && git push origin --tags
+  и в project.yaml: viewer_url: https://${code}.${DOMAIN}
+
+Доступ — по ssh-ключу пользователя $(id -un): ssh-copy-id $(id -un)@${DOMAIN}
+NEWPROJ
+}
+
+cmd_projects() {
+  [ -f "$ENV_FILE" ] || die "сервер здесь не развёрнут"
+  DOMAIN="$(env_get "${PREFIX}_PUBLIC_URL" | sed 's#^https\?://##')"
+  local code
+  for code in $(projects); do
+    printf '%-8s https://%s.%s/   %s\n' "$code" "$code" "$DOMAIN" "$(git_remote_url "$code")"
+  done
 }
 
 # publish_target печатает адрес для project.yaml → viewer_publish.
@@ -203,6 +311,8 @@ caddy_vhost() {
     printf '        }\n'
     printf '    }\n'
     printf '}\n'
+    # Блоки, которые у этого сервера свои (у cadv — поддомены проектов).
+    if declare -F caddy_extra >/dev/null; then caddy_extra; fi
     printf '# <<< %s\n' "$APP"
   } >> "$tmp"
 
@@ -251,11 +361,15 @@ wait_health() {
 
 # compose_up собирает и поднимает сервер.
 #
-# Собирать нечего: это caddy:2-alpine с нашим Caddyfile. --force-recreate —
-# чтобы новый Caddyfile после update точно подхватился.
+# Просмотрщик — caddy:2-alpine с нашим Caddyfile (--force-recreate, чтобы
+# новый Caddyfile после update точно подхватился). Собирается только образ
+# cadv-builder, которым хуки проектов строят сайты: после update хуки
+# переставляются, иначе репозитории остались бы со старыми.
 compose_up() {
   local version
   version="$(git describe --tags --always --dirty 2>/dev/null || echo docker)"
+  $SUDO docker compose --profile builder build cadv-builder
+  install_hooks
   if [ -n "$SUDO" ]; then
     sudo VERSION="$version" docker compose up -d --force-recreate
   else
@@ -269,11 +383,10 @@ print_secrets() {
   cat <<SECRETS
 
   Просмотрщик:        https://${DOMAIN}/
-  viewer_url проекта: https://${DOMAIN}/<код проекта в нижнем регистре>   (например https://${DOMAIN}/frz)
-  viewer_publish:     $(publish_target)/<код>
   Пароль на просмотр: ${pw:-нет, просмотрщик открыт} ${pw:+(пользователь cadv)}
+  Проекты:            ./deploy.sh new-project КОД  → git-репозиторий и https://код.${DOMAIN}
+$(cmd_projects 2>/dev/null | sed 's/^/    /')
 
-Эти две строки — в project.yaml проекта, дальше на рабочей машине: cadv publish.
 Всё это печатается снова по ./deploy.sh secrets
 SECRETS
 }
@@ -384,11 +497,13 @@ ${APP} — развёртывание на VPS
   ./deploy.sh status      что запущено и отвечает ли сервер
   ./deploy.sh logs        журнал сервера
   ./deploy.sh secrets     адреса для project.yaml и пароль на просмотр
-  ./deploy.sh publish-target  куда cadv publish заливает сайты
+  ./deploy.sh new-project КОД  git-репозиторий проекта и сайт на код.<домен>
+  ./deploy.sh projects    проекты: сайт и адрес git-remote
+  ./deploy.sh publish-target  куда cadv publish заливает сайт без git (запасной путь)
   ./deploy.sh restart     перезапустить
   ./deploy.sh down        остановить
 
-Перед первым запуском заведите A-запись ${APP_DNS_HINT} на адрес этого VPS.
+Перед первым запуском заведите DNS-записи (ниже) на адрес этого VPS.
 ${USAGE_EXTRA}
 USAGE
 }
@@ -426,6 +541,8 @@ case "${1:-}" in
   logs)    cmd_logs ;;
   secrets) cmd_secrets ;;
   publish-target) publish_target ;;
+  new-project) shift; cmd_new_project "${1:-}" ;;
+  projects) cmd_projects ;;
   restart) cmd_restart ;;
   down)    cmd_down ;;
   *)

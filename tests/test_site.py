@@ -73,3 +73,70 @@ def test_viewer_deploy_script_is_valid_bash():
     subprocess.run(["bash", "-n", str(root / "deploy.sh")], check=True)
     for f in ("docker-compose.yaml", "Caddyfile", "deploy/cadv-viewer.env.example"):
         assert (root / f).exists()
+
+
+def test_project_server_remote_and_site_hook(frezer, tmp_path):
+    """Проект на сервере пользователя: remote + viewer_url, push, хук собирает сайт в sites/<код>."""
+    import os
+    import shutil
+    import stat
+    import subprocess
+    import time
+    from pathlib import Path
+
+    from cadv import gitutil
+    from cadv.ops import push_quiet, set_remote, sync
+    from cadv.project import Project, ProjectError
+
+    import pytest
+
+    with pytest.raises(ProjectError, match="нет сервера"):
+        sync(frezer)
+    assert push_quiet(frezer) == ""
+
+    # Как делает ./deploy.sh new-project: голый репозиторий с конфигом и хуками.
+    hooks = Path(__file__).resolve().parent.parent / "viewer" / "hooks"
+    sites = tmp_path / "sites"
+    sites.mkdir()
+    repo = tmp_path / "repos" / "frz.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(repo)], check=True)
+    for k, v in (("cadv.code", "frz"), ("cadv.sites", str(sites)), ("cadv.branch", "main")):
+        subprocess.run(["git", "-C", str(repo), "config", k, v], check=True)
+    for h in ("post-receive", "cadv-build-site"):
+        shutil.copy(hooks / h, repo / "hooks" / h)
+
+    # docker подменён: «сборщик» кладёт страницу, отмечая, какой коммит собрал.
+    fakebin = tmp_path / "bin"
+    fakebin.mkdir()
+    docker = fakebin / "docker"
+    docker.write_text("#!/usr/bin/env bash\n[ \"$1\" = info ] && exit 0\n"
+                      "out=\"${@: -1}\"; out=\"${out#/sites/}\"; src=\"\"\n"
+                      "for a in \"$@\"; do case \"$a\" in *:/p) src=\"${a%:/p}\";; esac; done\n"
+                      f"mkdir -p {sites}/$out && git -C \"$src\" log -1 --format=%s > {sites}/$out/index.html\n")
+    docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
+    os.environ["PATH"] = f"{fakebin}{os.pathsep}{os.environ['PATH']}"
+    try:
+        msg = set_remote(frezer, str(repo), "https://frz.cad.example.com/")
+        assert "viewer_url: https://frz.cad.example.com" in msg
+        assert Project(frezer.root).config["viewer_url"] == "https://frz.cad.example.com"
+        assert gitutil.git(repo, "rev-parse", "main") == gitutil.git(frezer.root, "rev-parse", "HEAD")
+        page = sites / "frz" / "index.html"
+        for _ in range(100):
+            if page.exists():
+                break
+            time.sleep(0.1)
+        assert page.read_text().strip() == "cadv: сайт проекта https://frz.cad.example.com"
+        assert not (sites / ".frz.new").exists()
+        assert "frz.cad.example.com" in sync(Project(frezer.root))
+    finally:
+        os.environ["PATH"] = os.environ["PATH"].split(os.pathsep, 1)[1]
+
+
+def test_viewer_hooks_are_valid_bash():
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "viewer"
+    for f in ("hooks/post-receive", "hooks/cadv-build-site"):
+        subprocess.run(["bash", "-n", str(root / f)], check=True)
+    assert (root / "builder" / "Dockerfile").exists()

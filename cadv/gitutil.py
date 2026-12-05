@@ -58,3 +58,28 @@ def commit(root: Path, paths: list[str], message: str) -> str | None:
 
 def tag(root: Path, name: str, message: str) -> None:
     git(root, "tag", "-a", name, "-m", message)
+
+
+def remote_url(root: Path, name: str = "origin") -> str | None:
+    return git(root, "remote", "get-url", name, check=False) or None
+
+
+def push(root: Path, name: str = "origin", timeout: int = 120) -> str:
+    """Отправить все ветки и теги на сервер проекта.
+
+    Все ветки, а не только текущую: варианты (ветки cadv) — тоже история
+    изготовления, и на сервере их должно быть видно. BatchMode — чтобы
+    без ssh-ключа push падал сразу, а не ждал пароль, которого в чате
+    с Claude ввести некому.
+    """
+    import os
+    env = {**os.environ, "GIT_SSH_COMMAND": os.environ.get(
+        "GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=15")}
+    out = []
+    for args in (["push", "--porcelain", name, "--all"], ["push", "--porcelain", name, "--tags"]):
+        proc = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+                              env=env, timeout=timeout)
+        if proc.returncode != 0:
+            raise GitError(f"git {' '.join(args)}: {proc.stderr.strip() or proc.stdout.strip()}")
+        out.append(proc.stderr.strip())
+    return "\n".join(o for o in out if o)

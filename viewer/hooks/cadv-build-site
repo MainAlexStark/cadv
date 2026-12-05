@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+#
+# Собрать сайт проекта из его git-репозитория на VPS в sites/<код>/.
+# Запускает post-receive; руками — для пересборки: repos/<код>.git/hooks/cadv-build-site
+set -euo pipefail
+
+gd="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$gd"
+code="$(git config cadv.code)"
+sites="$(git config cadv.sites)"
+main="$(git config cadv.branch || echo main)"
+# Хук получает от git GIT_DIR=. — с ним любой git ниже (клон, cadv в
+# контейнере) смотрел бы в голый репозиторий, а не в свой каталог.
+unset $(git rev-parse --local-env-vars)
+
+# Два push подряд: второй ждёт первого, а не пишет в тот же каталог.
+# Ждущий соберёт уже свежий main, так что промежуточная сборка не теряется.
+exec 9>"${gd}/site-build.lock"
+flock 9
+
+SUDO=""
+if [ "$(id -u)" != "0" ] && ! docker info >/dev/null 2>&1; then
+  SUDO="sudo -n"
+fi
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git clone -q -b "$main" "$gd" "${tmp}/p"
+
+date "+%F %T сборка ${code} @ $(git -C "${tmp}/p" rev-parse --short HEAD)"
+rm -rf "${sites}/.${code}.new"
+$SUDO docker run --rm --user "$(id -u):$(id -g)" \
+  -v "${tmp}/p:/p" -v "${sites}:/sites" \
+  cadv-builder cadv -C /p site --out "/sites/.${code}.new"
+
+# Подмена каталогом целиком: страница, открытая по QR во время сборки,
+# видит либо старый сайт, либо новый, но не половину.
+rm -rf "${sites}/.${code}.old"
+[ -d "${sites}/${code}" ] && mv "${sites}/${code}" "${sites}/.${code}.old"
+mv "${sites}/.${code}.new" "${sites}/${code}"
+rm -rf "${sites}/.${code}.old"
+date "+%F %T готово"

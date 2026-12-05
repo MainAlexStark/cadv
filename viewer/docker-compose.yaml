@@ -2,9 +2,10 @@
 #
 #   ./deploy.sh cad.example.com     развернуть
 #
-# Внутри — тот же Caddy, только как статический файл-сервер: сайт проекта
-# собирает `cadv site` на рабочей машине, а `cadv publish` заливает его
-# в ./sites/<код проекта>/. Сервер ничего не собирает и не знает про build123d.
+# cadv-viewer — Caddy как статический файл-сервер для ./sites/<код>/.
+# cadv-builder — образ с cadv и build123d: им хук git-репозитория проекта
+# (./repos/<код>.git) собирает сайт после push. Это не сервис, а образ:
+# профиль builder не даёт compose запускать его вместе с просмотрщиком.
 
 name: cadv-viewer
 
@@ -23,7 +24,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # auth.caddy пишет deploy.sh: пустой или с basic_auth, если задан пароль.
       - ./deploy/auth.caddy:/etc/caddy/auth.caddy:ro
-      # Только чтение: заливка идёт мимо контейнера (rsync по ssh в ./sites),
+      # Только чтение: сайты пишет сборщик (или cadv publish по ssh),
       # самому файл-серверу писать незачем.
       - ./sites:/srv:ro
 
@@ -35,6 +36,14 @@ services:
 
     networks:
       - mcp-network
+
+  cadv-builder:
+    image: cadv-builder
+    build:
+      context: ..
+      dockerfile: viewer/builder/Dockerfile
+    profiles: ["builder"]
+    network_mode: none
 
 networks:
   mcp-network:
