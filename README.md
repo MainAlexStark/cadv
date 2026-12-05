@@ -69,7 +69,7 @@ claude mcp add cadv -- uvx --python 3.12 --from git+https://github.com/MainAlexS
 |---|---|
 | `parts_list`, `part_history`, `part_source`, `part_diff` | `project_init`, `part_new`, `vendor_new`, `part_write` (пишет скрипт и сразу собирает) |
 | `stale_check`, `where_used`, `bom`, `check` | `release`, `release_all`, `measure`, `mark` |
-| `viewer_link`, `assembly_export`, `site_build` | `branch_create`, `branch_merge`, `project_remote`, `project_push`, `site_publish` |
+| `viewer_link`, `assembly_export`, `site_build` | `server_connect`, `project_push`, `project_remote`, `branch_create`, `branch_merge`, `site_publish` |
 
 Сервер ищет `project.yaml` от папки запуска вверх. Изменяющие инструменты помечены в описании «ИЗМЕНЯЕТ»,
 каждый выпуск — коммит и тег в git проекта, так что любой шаг откатывается.
@@ -91,19 +91,39 @@ claude mcp add cadv -- uvx --python 3.12 --from git+https://github.com/MainAlexS
 ## Свой сервер: проекты и сайт
 
 Проекты хранятся на вашем VPS, а не на GitHub и не только на ноутбуке: у каждого проекта там git-репозиторий.
-Каждый выпуск детали сам отправляется на сервер, сервер пересобирает сайт проекта, и через пару минут
-он открывается по адресу `https://frz.cad.example.com`. Этот же адрес зашит в QR на деталях.
+Каждый выпуск детали сам уходит на сервер, сервер пересобирает сайт проекта, и через пару минут
+он открывается по ссылке из QR на детали.
 
-Развёртывание устроено как у наших MCP-серверов: общий Caddy с HTTPS в `/opt/infrastructure`, сеть `mcp-network`,
-одна команда на развёртывание и одна на обновление.
+**Всё, что нужно сделать:** арендовать любой VPS с Ubuntu/Debian (1–2 ГБ памяти) и сказать Claude в папке проекта:
 
-### 1. DNS
+> подключи проект к серверу 1.2.3.4
+
+Claude (`server_connect`) зайдёт на сервер по ssh и, если cadv там ещё нет, поставит Docker, HTTPS и просмотрщик
+(5–10 минут). Потом заведёт репозиторий проекта и сайт `https://frz.1-2-3-4.sslip.io` и подключит к нему проект.
+Своего домена и DNS-записей не нужно: [sslip.io](https://sslip.io) отвечает IP-адресом, записанным прямо в имени.
+
+Если сервер не пускает по ключу, Claude назовёт одну команду для терминала. Обычно это
+`ssh-copy-id root@1.2.3.4` с паролем из письма хостинга. У многих хостингов (Hetzner, DigitalOcean, Timeweb)
+ключ добавляется прямо при создании VPS, и тогда этот шаг не нужен.
+
+Без Claude то же самое делает команда `cadv connect root@1.2.3.4 [--domain cad.example.com]`. Если нужен только сервер,
+на самом VPS выполните одну строку:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MainAlexStark/cadv/master/viewer/install.sh | sh
+```
+
+**Про QR.** Адрес sslip.io привязан к IP. Если VPS сменит IP, ссылки в уже выгравированных QR перестанут работать.
+Для деталей, которые идут в работу надолго, лучше заранее взять свой домен (ниже) и подключиться с ним:
+«подключи проект к серверу 1.2.3.4 с доменом cad.example.com».
+
+### Свой домен вместо sslip.io
 
 У регистратора домена (или в Cloudflare) заведите **две A-записи** на IP вашего VPS:
 
 | Тип | Имя | Значение | Зачем |
 |---|---|---|---|
-| `A` | `cad` | `1.2.3.4` | `cad.example.com`: список проектов, ssh для git |
+| `A` | `cad` | `1.2.3.4` | `cad.example.com`: список проектов |
 | `A` | `*.cad` | `1.2.3.4` | `frz.cad.example.com`, `sld.cad.example.com`… — сайт каждого проекта |
 
 Вторая запись wildcard («звёздочка»): она одна покрывает все будущие поддомены проектов, и к регистратору
@@ -116,40 +136,11 @@ claude mcp add cadv -- uvx --python 3.12 --from git+https://github.com/MainAlexS
 его выдают только через DNS-challenge, а для этого общий Caddy пришлось бы пересобрать с плагином вашего
 DNS-провайдера и отдать ему API-токен регистратора. Это поменяло бы прокси всех MCP-серверов машины.
 
-### 2. Сервер
-
-```bash
-git clone https://github.com/MainAlexStark/cadv /opt/cadv && /opt/cadv/viewer/deploy.sh cad.example.com
-```
-
-Домен можно не указывать: `deploy.sh` спросит его сам, а при повторном запуске предложит текущий.
-Первый запуск собирает образ с build123d, это несколько минут.
-
-### 3. Проект
-
-На сервере, по одной команде на проект:
-
-```bash
-/opt/cadv/viewer/deploy.sh new-project FRZ
-```
-
-Команда создаёт репозиторий `/opt/cadv/viewer/repos/frz.git` и поддомен `frz.cad.example.com` и печатает,
-что сказать Claude. На рабочей машине пустите свой ssh-ключ на сервер (`ssh-copy-id root@cad.example.com`) и скажите в чате:
-
-> подключи проект к серверу ssh://root@cad.example.com/opt/cadv/viewer/repos/frz.git, сайт https://frz.cad.example.com
-
-Claude подключит проект (`project_remote`): в нём появится git-remote `origin`, в `project.yaml` запишется
-`viewer_url`, и ветки с тегами уйдут на сервер. Дальше всё идёт само: каждый выпуск отправляется на сервер,
-а сервер пересобирает сайт. Если отправка не удалась (нет сети), выпуск всё равно состоялся;
-повторить отправку можно фразой «отправь на сервер» (`project_push`). Открыть проект на другой машине:
-`git clone ssh://root@cad.example.com/opt/cadv/viewer/repos/frz.git`.
-
-`viewer_url` задавайте до первых выпусков: QR гравируется на детали навсегда.
-
-Прочие команды: `./deploy.sh projects` (проекты и их адреса), `update`, `status`, `logs`, `secrets`, `down`.
-Чтобы закрыть сайты паролем, задайте `CADV_VIEWER_PASSWORD` в `viewer/deploy/cadv-viewer.env`,
+Развёртывание устроено как у наших MCP-серверов: общий Caddy с HTTPS в `/opt/infrastructure`, сеть `mcp-network`,
+`deploy.sh` на сервере (`/opt/cadv/viewer`). Его команды: `new-project КОД`, `projects`, `update`, `status`, `logs`,
+`secrets`, `down`. Чтобы закрыть сайты паролем, задайте `CADV_VIEWER_PASSWORD` в `viewer/deploy/cadv-viewer.env`,
 затем выполните `./deploy.sh restart`. Журнал сборки сайта: `repos/<код>.git/site-build.log`.
-Без git сайт можно залить и с рабочей машины (`cadv publish`, адрес выдаёт `./deploy.sh publish-target`).
+Проект на другой машине: `git clone ssh://root@1.2.3.4/opt/cadv/viewer/repos/frz.git`.
 
 ## Обозначения
 
@@ -277,7 +268,8 @@ cd ~/slider && cadv status && cadv release SLD-R-01 && cadv bom && cadv site && 
 | `cadv merge z1610` | слить: `r2-z1610` → следующая свободная `r3` (`alias_of` в манифесте), пересборка и check |
 | `cadv site [--out site] [--no-build]` | статический веб-просмотрщик (см. ниже) |
 | `cadv publish [--to user@host:путь]` | собрать сайт и залить на VPS (`viewer_publish`) |
-| `cadv remote ssh://… --site https://frz.cad.example.com` | подключить проект к своему серверу |
+| `cadv connect root@1.2.3.4 [--domain …]` | подключить проект к своему VPS (сервер поставится сам) |
+| `cadv remote ssh://… --site https://frz.cad.example.com` | подключить к уже созданному репозиторию |
 | `cadv push` | отправить ветки и теги на сервер (после `release` — само) |
 | `cadv mcp` | MCP-сервер (stdio) для Claude |
 

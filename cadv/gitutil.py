@@ -60,6 +60,13 @@ def tag(root: Path, name: str, message: str) -> None:
     git(root, "tag", "-a", name, "-m", message)
 
 
+# Для git и ssh из чата: без пароля (BatchMode — упасть сразу, а не ждать ввода,
+# которого в чате не будет) и с принятием ключа нового сервера (accept-new —
+# первое подключение не спрашивает «yes/no», а подмену ключа потом не пропустит).
+SSH_OPTS = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "ConnectTimeout=15"]
+
+
 def remote_url(root: Path, name: str = "origin") -> str | None:
     return git(root, "remote", "get-url", name, check=False) or None
 
@@ -73,8 +80,7 @@ def push(root: Path, name: str = "origin", timeout: int = 120) -> str:
     с Claude ввести некому.
     """
     import os
-    env = {**os.environ, "GIT_SSH_COMMAND": os.environ.get(
-        "GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=15")}
+    env = {**os.environ, "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND", " ".join(SSH_OPTS))}
     out = []
     for args in (["push", "--porcelain", name, "--all"], ["push", "--porcelain", name, "--tags"]):
         proc = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,

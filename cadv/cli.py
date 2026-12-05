@@ -274,6 +274,11 @@ def cmd_push(a, p):
     print(sync(p))
 
 
+def cmd_connect(a, p):
+    from .ops import server_connect
+    print(server_connect(p, a.host, a.domain))
+
+
 def cmd_remote(a, p):
     from .ops import set_remote
     print(set_remote(p, a.url, a.site, push=not a.no_push))
@@ -387,6 +392,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--to", help="user@host:/путь/sites/<код> (по умолчанию viewer_publish из project.yaml)")
     s.add_argument("--no-build", action="store_true", help="не пересобирать детали, статус по манифестам")
     s.set_defaults(fn=cmd_publish)
+
+    s = sub.add_parser("connect", help="подключить проект к своему VPS (поставит сервер, если его нет)")
+    s.add_argument("host", help="root@1.2.3.4 или просто IP")
+    s.add_argument("--domain", help="свой домен (по умолчанию <ip>.sslip.io, DNS не нужен)")
+    s.set_defaults(fn=cmd_connect)
 
     s = sub.add_parser("remote", help="подключить проект к серверу (адрес печатает deploy.sh new-project)")
     s.add_argument("url", help="ssh://user@cad.example.com/opt/cadv/viewer/repos/frz.git")
