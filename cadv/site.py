@@ -210,9 +210,10 @@ def _qr_svg(url: str) -> str:
     import io
 
     import segno
-    buf = io.StringIO()
+    # segno пишет SVG байтами (encoding по умолчанию utf-8): в StringIO это TypeError
+    buf = io.BytesIO()
     segno.make(url, error="m").save(buf, kind="svg", scale=4, border=2, xmldecl=False, svgns=True)
-    return buf.getvalue()
+    return buf.getvalue().decode("utf-8")
 
 
 MODEL_VIEWER = ("<script type=module "
