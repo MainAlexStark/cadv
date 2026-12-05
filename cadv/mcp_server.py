@@ -129,16 +129,33 @@ def make_tools(root: Path) -> dict[str, Any]:
                       "summary": res.summary, "interfaces": res.reads})
 
     def release_all(force: bool = False) -> str:
-        """ИЗМЕНЯЕТ репозиторий: выпускает все изменённые детали (коммит + тег на каждую)."""
+        """ИЗМЕНЯЕТ репозиторий: выпускает все изменённые детали (коммит + тег на каждую),
+        в конце отправляет на сервер проекта, если он подключён."""
         pr = proj()
-        out = []
+        out: list[Any] = []
         for pid, p in pr.parts().items():
             if p.vendor:
                 continue
-            r = ops.release(Project(pr.root), pid, force=force)
+            r = ops.release(Project(pr.root), pid, force=force, push=False)
             out.append({"part": pid, "rev": str(r.rev) if r.rev else None, "created": r.created,
                         "message": r.message})
+        if any(o["created"] for o in out):
+            sent = ops.push_quiet(Project(pr.root)).strip()
+            if sent:
+                out.append({"server": sent})
         return _clip(out)
+
+    def project_remote(url: str, viewer_url: str | None = None) -> str:
+        """ИЗМЕНЯЕТ репозиторий: подключить проект к серверу пользователя. url — git-remote вида
+        ssh://user@cad.example.com/opt/cadv/viewer/repos/frz.git, viewer_url — https://frz.cad.example.com
+        (обе строки печатает `./deploy.sh new-project КОД` на VPS). Задаёт origin, пишет viewer_url
+        в project.yaml и отправляет все ветки и теги; сайт проекта сервер собирает сам."""
+        return ops.set_remote(proj(), url, viewer_url)
+
+    def project_push() -> str:
+        """Отправить ветки и теги на сервер проекта (после выпуска это делается само).
+        Нужен, если прошлая отправка не удалась или изменения были без выпуска."""
+        return ops.sync(proj())
 
     def assembly_export(assembly: str, travel: dict[str, float] | None = None) -> str:
         """STEP сборки (build/assemblies/<имя>.step): дерево, цвета, номера; travel — положение ходов {"x": 100}."""
@@ -179,7 +196,7 @@ def make_tools(root: Path) -> dict[str, Any]:
     return {f.__name__: f for f in (
         parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check, viewer_link,
         project_init, part_new, vendor_new, part_write, release, release_all, measure, mark,
-        branch_create, branch_merge, assembly_export, site_build, site_publish)}
+        branch_create, branch_merge, assembly_export, site_build, site_publish, project_remote, project_push)}
 
 
 def serve(root: Path) -> None:

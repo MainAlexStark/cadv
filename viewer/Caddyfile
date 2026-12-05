@@ -13,7 +13,16 @@
 
 	handle {
 		import /etc/caddy/auth.caddy
-		root * /srv
+		# Поддомен проекта (frz.cad.example.com): общий Caddy передаёт код проекта
+		# заголовком, и корнем становится /srv/<код>. Код пропускается только
+		# по шаблону: иначе заголовок «../..» от любого клиента открыл бы
+		# файлы контейнера, включая хэш пароля. Без заголовка — общий корень
+		# (cad.example.com/<код>/ тоже работает).
+		map {header.X-Cadv-Project} {cadv_site} {
+			~^([a-z0-9][a-z0-9-]{0,30})$ "/${1}"
+			default ""
+		}
+		root * /srv{cadv_site}
 		# GLB с правильным типом: иначе model-viewer в Safari на телефоне
 		# (а QR сканируют именно им) отказывается грузить модель.
 		@glb path *.glb
@@ -23,6 +32,9 @@
 		@html path *.html /
 		header @html Cache-Control "no-cache"
 		encode gzip
-		file_server browse
+		# Скрытые .<код>.new — сайт в процессе сборки, показывать нечего.
+		file_server browse {
+			hide .*
+		}
 	}
 }

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#
+# post-receive репозитория проекта на VPS: push в основную ветку → сайт
+# проекта пересобирается в фоне. Ставит его ./deploy.sh new-project.
+#
+# В фоне, потому что сборка сайта — это сборка всех деталей (минуты),
+# а push должен вернуться сразу: его ждёт Claude в чате.
+set -euo pipefail
+
+main="$(git config cadv.branch || echo main)"
+hit=0
+while read -r _old _new ref; do
+  [ "$ref" = "refs/heads/${main}" ] && hit=1
+done
+[ "$hit" = 1 ] || exit 0
+
+gd="$(pwd)"
+echo "cadv: сайт $(git config cadv.code) пересобирается, журнал: ${gd}/site-build.log"
+nohup "${gd}/hooks/cadv-build-site" >"${gd}/site-build.log" 2>&1 </dev/null &

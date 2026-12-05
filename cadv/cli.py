@@ -269,6 +269,16 @@ def cmd_publish(a, p):
     print(f"Залито {res['pages']} страниц → {res['published']}" + (f"\n  {res['url']}/" if res.get("url") else ""))
 
 
+def cmd_push(a, p):
+    from .ops import sync
+    print(sync(p))
+
+
+def cmd_remote(a, p):
+    from .ops import set_remote
+    print(set_remote(p, a.url, a.site, push=not a.no_push))
+
+
 def cmd_mcp(a, _p):
     from .mcp_server import serve
     serve(Path(a.root))
@@ -377,6 +387,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--to", help="user@host:/путь/sites/<код> (по умолчанию viewer_publish из project.yaml)")
     s.add_argument("--no-build", action="store_true", help="не пересобирать детали, статус по манифестам")
     s.set_defaults(fn=cmd_publish)
+
+    s = sub.add_parser("remote", help="подключить проект к серверу (адрес печатает deploy.sh new-project)")
+    s.add_argument("url", help="ssh://user@cad.example.com/opt/cadv/viewer/repos/frz.git")
+    s.add_argument("--site", help="адрес сайта проекта → viewer_url, например https://frz.cad.example.com")
+    s.add_argument("--no-push", action="store_true", help="только записать, не отправлять")
+    s.set_defaults(fn=cmd_remote)
+
+    s = sub.add_parser("push", help="отправить ветки и теги на сервер проекта (после release — само)")
+    s.set_defaults(fn=cmd_push)
 
     s = sub.add_parser("mcp", help="запустить MCP-сервер (stdio) для Claude")
     s.set_defaults(fn=cmd_mcp, needs_project=False)  # проект может создать сам Claude (project_init)

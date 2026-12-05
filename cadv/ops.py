@@ -228,7 +228,7 @@ def refresh_assemblies(project: Project, part_id: str) -> str:
 
 def release(project: Project, part_id: str, force: bool = False, commit: bool = True,
             marking: bool = True, use_assemblies: bool = True,
-            export_assemblies: bool = True) -> ReleaseResult:
+            export_assemblies: bool = True, push: bool = True) -> ReleaseResult:
     part = project.part(part_id)
     if part.vendor:
         raise ProjectError(f"{part.id} покупная: ревизий нет, внесите замеры (cadv measure)")
@@ -353,6 +353,8 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
     msg = f"Выпущена {manifest['label']} (хэш {res.geom_hash})"
     if export_assemblies:
         msg += refresh_assemblies(project, part.id)
+    if commit and push:
+        msg += push_quiet(project)
     if placement and part.tech == "laser" and placement.normal_vec.dot(laser_profile(res.shape)[0].z_dir) < 0:
         msg += "\n  номер на обратной стороне листа: слой ENGRAVE_BACK в part.dxf"
     return ReleaseResult(part.id, rev, True, msg, out, manifest)
@@ -761,3 +763,55 @@ __all__ = [
     "status", "part_status", "release", "diff", "check", "bom", "where", "history",
     "branch_create", "branch_close", "merge", "measure", "STATE_RU",
 ]
+
+
+# ── сервер проекта (git-remote origin, см. viewer/deploy.sh new-project) ──
+
+def sync(project: Project) -> str:
+    """Отправить ветки и теги на сервер проекта; там хук пересоберёт сайт."""
+    url = gitutil.remote_url(project.root)
+    if not url:
+        raise ProjectError("у проекта нет сервера: подключите его (cadv remote ssh://…), "
+                           "адрес печатает ./deploy.sh new-project КОД на VPS")
+    gitutil.push(project.root)
+    site = project.config.get("viewer_url")
+    return f"Отправлено на {url}" + (f"; сайт обновится через пару минут: {site}/" if site else "")
+
+
+def push_quiet(project: Project) -> str:
+    """После выпуска: отправить, если сервер есть. Нет сети — выпуск всё равно состоялся."""
+    if not gitutil.is_repo(project.root) or not gitutil.remote_url(project.root):
+        return ""
+    try:
+        gitutil.push(project.root)
+        return "\n  отправлено на сервер проекта"
+    except Exception as e:  # noqa: BLE001 — выпуск важнее отправки
+        return f"\n  ! на сервер не отправлено ({str(e).splitlines()[-1][:200]}); повторите: cadv push"
+
+
+def set_remote(project: Project, url: str, viewer_url: str | None = None, push: bool = True) -> str:
+    """Подключить проект к серверу: origin = url, viewer_url в project.yaml, первый push."""
+    if gitutil.remote_url(project.root):
+        gitutil.git(project.root, "remote", "set-url", "origin", url)
+    else:
+        gitutil.git(project.root, "remote", "add", "origin", url)
+    msg = [f"origin → {url}"]
+    if viewer_url:
+        viewer_url = viewer_url.rstrip("/")
+        path = project.root / "project.yaml"
+        lines = path.read_text(encoding="utf-8").splitlines()
+        # Правка строкой, а не через YAML: перезапись словаря потеряла бы
+        # комментарии в project.yaml, а там их пишет человек.
+        for i, line in enumerate(lines):
+            if line.lstrip("# ").startswith("viewer_url:"):
+                lines[i] = f"viewer_url: {viewer_url}"
+                break
+        else:
+            lines.append(f"viewer_url: {viewer_url}")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        gitutil.commit(project.root, ["project.yaml"], f"cadv: сайт проекта {viewer_url}")
+        msg.append(f"viewer_url: {viewer_url} (QR на деталях со следующего выпуска)")
+    if push:
+        gitutil.push(project.root)
+        msg.append("ветки и теги отправлены, сайт соберётся на сервере")
+    return "\n".join(msg)
