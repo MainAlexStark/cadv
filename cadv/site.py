@@ -19,38 +19,67 @@ from .naming import Rev
 from .project import STATUS_RU, Project, Revision
 
 CSS = """
-:root{--fg:#17202c;--mut:#687384;--line:#e4e7ec;--bg:#f5f6f8;--acc:#2456d3;--ok:#1d7a40;--warn:#9a5a00;--bad:#b3261e}
+:root{--fg:#0f172a;--mut:#64748b;--line:#e2e8f0;--bg:#f4f6fa;--card:#fff;--acc:#4f46e5;--acc2:#eef2ff;
+--ok:#15803d;--okb:#dcfce7;--warn:#b45309;--warnb:#fef3c7;--bad:#b91c1c;--badb:#fee2e2;--r:16px;
+--sh:0 1px 2px rgba(15,23,42,.04),0 4px 16px rgba(15,23,42,.06)}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--fg);background:var(--bg)}
+body{margin:0;font:15px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--fg);background:var(--bg)}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
-header{position:sticky;top:0;z-index:5;display:flex;gap:18px;align-items:center;padding:10px 24px;background:#fff;border-bottom:1px solid var(--line)}
-header .brand{font-weight:700;color:var(--fg)}header nav a{color:var(--mut);margin-right:14px}
-main{max-width:1080px;margin:0 auto;padding:24px}
-h1{font-size:26px;line-height:1.2;margin:0}h1 small{font-size:15px;font-weight:400;color:var(--mut);margin-left:8px}
-h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:0 0 10px}
-.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:0 0 18px}
-.sub{color:var(--mut);margin:6px 0 18px}.mut{color:var(--mut)}
-table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-tr:last-child td{border-bottom:0}th{font-weight:600;color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
-td.k{color:var(--mut);width:38%}
-.banner{padding:14px 18px;border-radius:12px;margin:0 0 18px;font-weight:600}.banner p{margin:4px 0 0;font-weight:400}
-.b-ok{background:#e5f4ea;color:var(--ok)}.b-warn{background:#fff3df;color:var(--warn)}.b-bad{background:#fde8e6;color:var(--bad)}
-.tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--bg)}
+header{position:sticky;top:0;z-index:20;display:flex;gap:20px;align-items:center;padding:0 28px;height:58px;
+background:rgba(255,255,255,.86);backdrop-filter:saturate(1.6) blur(12px);-webkit-backdrop-filter:saturate(1.6) blur(12px);border-bottom:1px solid var(--line)}
+header .brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--fg);letter-spacing:-.01em}
+header .brand:hover{text-decoration:none}
+header .logo{display:grid;place-items:center;min-width:34px;height:34px;padding:0 6px;border-radius:10px;background:var(--fg);color:#fff;font-size:12px;letter-spacing:.04em}
+header nav{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap}
+header nav a{color:var(--mut);padding:7px 12px;border-radius:9px;font-size:14px;font-weight:500}
+header nav a:hover{background:var(--bg);color:var(--fg);text-decoration:none}
+main{max-width:1200px;margin:0 auto;padding:28px}
+h1{font-size:30px;line-height:1.15;margin:0;letter-spacing:-.02em}h1 small{display:block;font-size:16px;font-weight:400;color:var(--mut);margin-top:6px;letter-spacing:0}
+h2{font-size:18px;margin:0 0 14px;letter-spacing:-.01em}
+h3{font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--mut);margin:26px 0 12px;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px 22px;margin:0 0 20px;box-shadow:var(--sh)}
+.sub{color:var(--mut);margin:10px 0 22px}.mut{color:var(--mut)}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin:6px 0 22px}.head .sub{margin:10px 0 0}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:0}th{font-weight:600;color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.05em;background:#f8fafc}
+tr:hover td{background:#fafbff}
+td.k{color:var(--mut);width:40%}
+.banner{padding:14px 18px;border-radius:var(--r);margin:0 0 20px;font-weight:600}.banner p{margin:4px 0 0;font-weight:400}
+.b-ok{background:var(--okb);color:var(--ok)}.b-warn{background:var(--warnb);color:var(--warn)}.b-bad{background:var(--badb);color:var(--bad)}
+.tag{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:#f1f5f9;color:var(--mut);white-space:nowrap}
 .t-ok{color:var(--ok)}.t-warn{color:var(--warn)}.t-bad{color:var(--bad)}
-.tag.t-ok{background:#e5f4ea}.tag.t-warn{background:#fff3df}.tag.t-bad{background:#fde8e6}
-.viewer{position:relative;background:linear-gradient(#fbfbfc,#eef0f3);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:0 0 18px}
-model-viewer{display:block;width:100%;height:min(55vh,460px);--poster-color:transparent}
-.sw{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line);background:#fff}
-.sw button{font:inherit;font-size:13px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:#fff;cursor:pointer;color:var(--fg)}
-.sw button.on{background:var(--fg);border-color:var(--fg);color:#fff}
-.legend{padding:8px 12px;font-size:13px;color:var(--mut);background:#fff;border-top:1px solid var(--line)}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding:14px}}
-.files a{display:inline-block;margin:0 8px 8px 0;padding:7px 14px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--fg)}
-.files a:hover{border-color:var(--acc);text-decoration:none}
-.qr{float:right;width:120px;margin:0 0 8px 16px;text-align:center;font-size:12px;color:var(--mut)}.qr svg{width:100%;height:auto}
-details summary{cursor:pointer;color:var(--mut)}details table{margin-top:8px}
+.tag.t-ok{background:var(--okb)}.tag.t-warn{background:var(--warnb)}.tag.t-bad{background:var(--badb)}.tag.t-acc{background:var(--acc2);color:var(--acc)}
+.viewer{position:relative;background:radial-gradient(120% 90% at 50% 0%,#ffffff 0%,#eef1f7 60%,#e3e8f1 100%);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;margin:0 0 20px;box-shadow:var(--sh)}
+model-viewer{display:block;width:100%;height:min(60vh,520px);--poster-color:transparent;--progress-bar-color:var(--acc)}
+.viewer.big model-viewer{height:min(72vh,720px)}
+.sw{position:absolute;z-index:2;left:14px;right:60px;top:14px;display:flex;flex-wrap:wrap;gap:6px}
+.sw button{font:inherit;font-size:13px;font-weight:500;padding:6px 13px;border:1px solid rgba(15,23,42,.08);border-radius:999px;background:rgba(255,255,255,.9);
+backdrop-filter:blur(6px);cursor:pointer;color:var(--fg);box-shadow:0 1px 2px rgba(15,23,42,.06)}
+.sw button:hover{border-color:var(--acc)}.sw button.on{background:var(--fg);border-color:var(--fg);color:#fff}
+.fs{position:absolute;z-index:2;right:14px;top:14px;width:36px;height:36px;border-radius:10px;border:1px solid rgba(15,23,42,.08);background:rgba(255,255,255,.9);cursor:pointer;font-size:17px;color:var(--fg)}
+.legend{position:absolute;left:14px;bottom:12px;z-index:2;font-size:12.5px;color:var(--mut);background:rgba(255,255,255,.85);padding:5px 10px;border-radius:8px}
+.viewer:fullscreen model-viewer{height:100vh}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0 0 24px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;box-shadow:var(--sh)}
+.stat b{display:block;font-size:28px;line-height:1.1;letter-spacing:-.02em}.stat span{color:var(--mut);font-size:13px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.tile{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;color:var(--fg);box-shadow:var(--sh);transition:transform .12s,box-shadow .12s,border-color .12s}
+.tile:hover{text-decoration:none;transform:translateY(-2px);border-color:#c7d2fe;box-shadow:0 8px 24px rgba(79,70,229,.12)}
+.tile .pic{height:140px;display:grid;place-items:center;background:linear-gradient(#fbfcfe,#f1f4f9);border-bottom:1px solid var(--line)}
+.tile .pic img{max-width:86%;max-height:120px}.tile .pic i{font-style:normal;color:#cbd5e1;font-size:13px}
+.tile .tx{padding:12px 14px 14px;display:flex;flex-direction:column;gap:6px}
+.tile .id{font:600 13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--acc)}.tile .nm{font-weight:600;line-height:1.3}
+.tile .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding:16px}header{padding:0 16px}.head{display:block}}
+.files{display:flex;flex-wrap:wrap;gap:8px}.files h2{width:100%}
+.files a{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--fg);font-weight:500;font-size:14px}
+.files a:before{content:"↓";color:var(--acc);font-weight:700}
+.files a:hover{border-color:var(--acc);text-decoration:none;background:var(--acc2)}
+.qr{float:right;width:120px;margin:0 0 8px 16px;text-align:center;font-size:12px;color:var(--mut);background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px}.qr svg{width:100%;height:auto}
+details summary{cursor:pointer;color:var(--mut);font-weight:500}details table{margin-top:10px}
 img.iso{display:block;max-width:100%;max-height:360px;margin:auto}
-code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:#f1f5f9;padding:1px 5px;border-radius:5px}
+footer{max-width:1200px;margin:0 auto;padding:10px 28px 40px;color:var(--mut);font-size:13px}
 """
 
 TECH_RU = {"mill": "фрезер", "laser": "лазер", "print": "3D-печать"}
@@ -73,14 +102,19 @@ _ORG = ""  # сайт организации (viewer_url …/p/<код>): ссы
 
 def _page(title: str, body: str, depth: int, extra_head: str = "") -> str:
     up = "../" * depth
+    code, _, name = _BRAND.partition(" · ")
+    head = extra_head + (f"<script type=module src='{up}_cadv/model-viewer.min.js'></script>"
+                         if "<model-viewer" in body else "")
     return (f"<!DOCTYPE html><html lang=ru><head><meta charset=utf-8>"
             f"<meta name=viewport content='width=device-width,initial-scale=1'><title>{_e(title)}</title>"
-            f"<style>{CSS}</style>{extra_head}</head><body>"
-            f"<header><a class=brand href='{up}index.html'>{_e(_BRAND) or 'cadv'}</a>"
+            f"<style>{CSS}</style>{head}</head><body>"
+            f"<header><a class=brand href='{up}index.html'><span class=logo>{_e(code or 'cadv')}</span>"
+            f"{_e(name)}</a>"
             f"<nav><a href='{up}index.html#model'>3D</a><a href='{up}index.html#parts'>Детали</a>"
             f"<a href='{up}index.html#asm'>Сборки</a>"
             + (f"<a href='{_e(_ORG)}'>Все проекты</a><a href='{_e(_ORG)}logout'>Выйти</a>" if _ORG else "")
-            + f"</nav></header><main>{body}</main></body></html>")
+            + f"</nav></header><main>{body}</main>"
+            f"<footer>cadv · учёт версий деталей</footer></body></html>")
 
 
 def _card(title: str, inner: str, anchor: str = "") -> str:
@@ -92,7 +126,7 @@ def _kv(rows: list[list[str]]) -> str:
     return "<table>" + "".join(f"<tr><td class=k>{k}</td><td>{v}</td></tr>" for k, v in rows) + "</table>"
 
 
-def _viewer(views: list[tuple[str, str]], legend: str = "", mv_id: str = "mv") -> str:
+def _viewer(views: list[tuple[str, str]], legend: str = "", mv_id: str = "mv", big: bool = False) -> str:
     """3D с переключателем: views — (подпись, src). Одна модель — без кнопок."""
     if not views:
         return ""
@@ -101,9 +135,19 @@ def _viewer(views: list[tuple[str, str]], legend: str = "", mv_id: str = "mv") -
         sw = "<div class=sw>" + "".join(
             f"<button data-mv={mv_id} data-src='{src}'{' class=on' if i == 0 else ''}>{_e(lbl)}</button>"
             for i, (lbl, src) in enumerate(views)) + "</div>"
-    return (f"<div class=viewer>{sw}<model-viewer id={mv_id} src='{views[0][1]}' camera-controls "
-            "camera-orbit='-35deg 65deg 70%' shadow-intensity=0.7 exposure=1.05 interaction-prompt=none>"
+    return (f"<div class='viewer{' big' if big else ''}'>{sw}"
+            f"<button class=fs title='На весь экран' onclick=\"this.parentElement.requestFullscreen()\">⤢</button>"
+            f"<model-viewer id={mv_id} src='{views[0][1]}' camera-controls auto-rotate auto-rotate-delay=0 "
+            "rotation-per-second=12deg camera-orbit='-35deg 65deg 105%' shadow-intensity=0.8 shadow-softness=0.9 "
+            "exposure=1.1 environment-image=neutral interaction-prompt=none touch-action=pan-y>"
             "</model-viewer>" + (f"<div class=legend>{legend}</div>" if legend else "") + "</div>")
+
+
+def _tile(href: str, pid: str, name: str, pic: str, chips: list[str]) -> str:
+    img = f"<img src='{pic}' alt='' loading=lazy>" if pic else "<i>нет 3D</i>"
+    return (f"<a class=tile href='{href}'><div class=pic>{img}</div><div class=tx>"
+            f"<span class=id>{_e(pid)}</span><span class=nm>{_e(name)}</span>"
+            f"<div class=chips>{''.join(chips)}</div></div></a>")
 
 
 def _table(header: list[str], rows: list[list[str]]) -> str:
@@ -199,8 +243,9 @@ def _export_views(src: Path | Any, out_dir: Path, name: str, decal: Any = None,
 
 
 def _glb_src(path: Path) -> str:
-    """GLB до 3 МБ встраивается в страницу: она открывается и как локальный файл."""
-    if path.stat().st_size < 3_000_000:
+    """Небольшой GLB встраивается в страницу (она открывается и как локальный файл),
+    крупный — ссылкой: страница с несколькими встроенными моделями грузилась десятки мегабайт."""
+    if path.stat().st_size < 400_000:
         return "data:model/gltf-binary;base64," + base64.b64encode(path.read_bytes()).decode()
     return path.name
 
@@ -265,9 +310,6 @@ def _qr_svg(url: str) -> str:
     segno.make(url, error="m").save(buf, kind="svg", scale=4, border=2, xmldecl=False, svgns=True)
     return buf.getvalue().decode("utf-8")
 
-
-MODEL_VIEWER = ("<script type=module "
-                "src='https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js'></script>")
 
 
 _PN = __import__("re").compile(r"^[A-Z0-9]+-([A-Z0-9]+)-")
@@ -367,6 +409,9 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
     vu = str(project.config.get("viewer_url") or "")
     _ORG = vu.split("/p/")[0] + "/" if "/p/" in vu else ""
     disp = DisplayCache(project)
+    # model-viewer лежит рядом с сайтом: с CDN Google 3D у части посетителей не открывалась
+    (out / "_cadv").mkdir(exist_ok=True)
+    shutil.copy2(Path(__file__).parent / "static" / "model-viewer.min.js", out / "_cadv" / "model-viewer.min.js")
     st = status(project, build=build)
     branches = branches_meta(project)
     parts = project.parts()
@@ -394,13 +439,15 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
                     views = {}
             ifs = [[f"<code>{_e(part.key)}.{_e(k)}</code>", _iface_value(v)] for k, v in (part.interfaces or {}).items()]
             buy = [["артикул", _e(part.article or "—")], ["продавец", _e(part.seller or "—")]]
-            body = (f"<h1>{_e(pid)}<small>{_e(part.name)}</small></h1><p class=sub>Покупная деталь</p>"
+            note = (" · модель упрощённая, по артикулу: положите STEP продавца в "
+                    f"<code>vendor/{_e(part.key)}/model.step</code>") if pid in disp.from_catalog else ""
+            body = (f"<h1>{_e(pid)}<small>{_e(part.name)}</small></h1><p class=sub>Покупная деталь{note}</p>"
                     + (_viewer([("", _glb_src(d / views["glb"]))]) if views.get("glb") else "")
                     + "<div class=grid>" + _card("Покупка", _kv(buy))
                     + _card("Размеры для соседних деталей", _table(["интерфейс", "значение"], ifs) if ifs
                             else "<p class=mut>нет</p>") + "</div>"
                     + _card("Где стоит", used_in(pid)))
-            (d / "index.html").write_text(_page(pid, body + SWITCH_JS, 1, MODEL_VIEWER if views.get("glb") else ""),
+            (d / "index.html").write_text(_page(pid, body + SWITCH_JS, 1),
                                           "utf-8")
             summary["parts"][pid] = {"vendor": True, "name": part.name}
             pages += 1
@@ -476,13 +523,19 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
                     + "<div class=grid>" + _card("Деталь", _kv(props)) + (changes or _card("Где стоит", used_html))
                     + "</div>" + (_card("Где стоит", used_html) if changes else "")
                     + _card("", "<details><summary>Технические подробности</summary>" + _kv(tech) + "</details>"))
-            (d / f"{r.rev}.html").write_text(_page(m.get("label", pid), body + SWITCH_JS, 1,
-                                                   MODEL_VIEWER if mv else ""), "utf-8")
+            (d / f"{r.rev}.html").write_text(_page(m.get("label", pid), body + SWITCH_JS, 1), "utf-8")
             pages += 1
         ps = st["parts"].get(pid)
         tag, tcls = STATE_TAG.get(ps.state if ps else "new", ("", ""))
         latest = project.latest(pid, suffix=None)
         head_mv = [("", _glb_src(d / f"{latest.rev}.glb"))] if latest and (d / f"{latest.rev}.glb").exists() else []
+        if not head_mv and models:  # ещё не выпускалась: показать рабочую модель
+            try:
+                shape, _ = disp.get(pid)
+                if _export_views(shape, d, "work", None, part_color(part, project)).get("glb"):
+                    head_mv = [("рабочая модель, не выпущена", _glb_src(d / "work.glb"))]
+            except Exception:  # noqa: BLE001
+                pass
         body = (f"<h1>{_e(pid)}<small>{_e(part.name)}</small></h1>"
                 f"<p class=sub><span class='tag {tcls}'>{_e(tag)}</span> · {_e(TECH_RU.get(part.tech, part.tech))} · "
                 f"{_e(part.material or 'материал не задан')}"
@@ -492,7 +545,7 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
                 + _card("Ревизии", _table(["ревизия", "дата", "статус", "изготовлено", ""], rows) if rows
                         else "<p class=mut>ещё не выпускалась</p>")
                 + _card("Где стоит", used_html))
-        (d / "index.html").write_text(_page(pid, body + SWITCH_JS, 1, MODEL_VIEWER if head_mv else ""), "utf-8")
+        (d / "index.html").write_text(_page(pid, body + SWITCH_JS, 1), "utf-8")
         pages += 1
         summary["parts"][pid] = {**(ps.to_json() if ps else {}), "revisions": [str(r.rev) for r in revs]}
 
@@ -523,7 +576,7 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
                 + (f"<section class='card files'><h2>Скачать</h2>{step}</section>" if step else "")
                 + _card("Спецификация", _table(["обозначение", "наименование", "шт.", "материал / артикул", "статус"],
                                                brows)))
-        (ad / f"{key}.html").write_text(_page(ast.name, body + SWITCH_JS, 1, MODEL_VIEWER if views else ""), "utf-8")
+        (ad / f"{key}.html").write_text(_page(ast.name, body + SWITCH_JS, 1), "utf-8")
         pages += 1
         asm_rows.append([f"<a href='assemblies/{_e(key)}.html'>{_e(ast.name)}</a>", _e(len(rows)),
                          f"<span class='tag {tcls}'>{_e(tag)}</span>"])
@@ -542,29 +595,43 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
             src = _glb(Compound(children=shapes), out / f"node-{node}.glb")
             if src:
                 hero.append((f"{node} · {project.nodes.get(node, '')}", src))
-    prow = []
+    tiles: dict[str, list[str]] = {}
+    made = vend = 0
     for pid in sorted(parts, key=lambda x: (parts[x].pn.node, parts[x].vendor, x)):
         part = parts[pid]
-        node = f"{_e(part.pn.node)} <span class=mut>{_e(project.nodes.get(part.pn.node, ''))}</span>"
         if part.vendor:
-            prow.append([f"<a href='{pid}/index.html'>{_e(pid)}</a>", _e(part.name), node,
-                         f"покупная{' · ' + _e(part.article) if part.article else ''}", "", ""])
-            continue
-        ps = st["parts"].get(pid)
-        tag, tcls = STATE_TAG.get(ps.state if ps else "new", ("", ""))
-        latest = project.latest(pid, suffix=None)
-        prow.append([f"<a href='{pid}/index.html'>{_e(pid)}</a>", _e(part.name), node,
-                     f"{_e(TECH_RU.get(part.tech, part.tech))} · {_e(part.material or '—')}",
-                     f"<a href='{pid}/{latest.rev}.html'>{latest.rev}</a>" if latest else "—",
-                     f"<span class='tag {tcls}'>{_e(tag)}</span>"])
-    body = (f"<h1>{_e(project.name)}<small>{_e(project.code)}</small></h1>"
-            f"<p class=sub>{len(parts)} деталей · ветка {_e(st['branch'])} · обновлено "
-            f"{_e(summary['generated'][:16].replace('T', ' '))} UTC</p>"
-            + (f"<div id=model>{_viewer(hero, 'вращать — мышью или пальцем, узлы — кнопками сверху')}</div>" if hero else "")
-            + _card("Детали", _table(["обозначение", "наименование", "узел", "изготовление", "ревизия", "состояние"],
-                                     prow), "parts")
+            vend += 1
+            pic = f"{pid}/model.svg" if (out / pid / "model.svg").exists() else ""
+            chips = ["<span class='tag t-acc'>покупная</span>"] + \
+                ([f"<span class=tag>{_e(part.article)}</span>"] if part.article else [])
+        else:
+            made += 1
+            ps = st["parts"].get(pid)
+            tag, tcls = STATE_TAG.get(ps.state if ps else "new", ("", ""))
+            latest = project.latest(pid, suffix=None)
+            pic = next((f"{pid}/{n}.svg" for n in ([str(latest.rev)] if latest else []) + ["work"]
+                        if (out / pid / f"{n}.svg").exists()), "")
+            chips = ([f"<span class=tag>{latest.rev}</span>"] if latest else []) + \
+                [f"<span class=tag>{_e(TECH_RU.get(part.tech, part.tech))}</span>",
+                 f"<span class='tag {tcls}'>{_e(tag)}</span>"]
+        tiles.setdefault(part.pn.node, []).append(_tile(f"{pid}/index.html", pid, part.name, pic, chips))
+    groups = "".join(f"<h3>{_e(n)} · {_e(project.nodes.get(n, ''))}</h3><div class=tiles>{''.join(t)}</div>"
+                     for n, t in tiles.items())
+    attention = sum(1 for p in st["parts"].values() if getattr(p, "state", "") in ("changed", "stale", "error", "new"))
+    stats = ("<div class=stats>"
+             f"<div class=stat><b>{made}</b><span>своих деталей</span></div>"
+             f"<div class=stat><b>{vend}</b><span>покупных</span></div>"
+             f"<div class=stat><b>{len(asm_rows)}</b><span>сборок</span></div>"
+             f"<div class=stat><b class='{'t-warn' if attention else 't-ok'}'>{attention or '✓'}</b>"
+             f"<span>{'требуют выпуска' if attention else 'всё выпущено'}</span></div></div>")
+    body = (f"<div class=head><div><h1>{_e(project.name)}</h1>"
+            f"<p class=sub>{_e(project.code)} · ветка {_e(st['branch'])} · обновлено "
+            f"{_e(summary['generated'][:16].replace('T', ' '))} UTC</p></div></div>"
+            + (f"<div id=model>{_viewer(hero, 'вращайте мышью или пальцем', big=True)}</div>" if hero else "")
+            + stats
+            + _card("Детали", groups, "parts")
             + (_card("Сборки", _table(["сборка", "позиций", "состояние"], asm_rows), "asm") if asm_rows else ""))
-    (out / "index.html").write_text(_page(project.name, body + SWITCH_JS, 0, MODEL_VIEWER if hero else ""), "utf-8")
+    (out / "index.html").write_text(_page(project.name, body + SWITCH_JS, 0), "utf-8")
     pages += 1
     from .ops import to_jsonable
     (out / "status.json").write_text(json.dumps(to_jsonable(summary), ensure_ascii=False, indent=2), "utf-8")

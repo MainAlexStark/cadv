@@ -268,6 +268,7 @@ class DisplayCache:
         self.project = project
         self._cache: dict[tuple[str, str | None], tuple[Shape | None, str]] = {}
         self._decals: dict[tuple, Shape | None] = {}
+        self.from_catalog: set[str] = set()  # покупные, показанные моделью из cadv/catalog.py
 
     @staticmethod
     def _released(part: Part, rev) -> Shape:
@@ -326,7 +327,18 @@ class DisplayCache:
         name = f"{part.pn} {part.name}"
         if part.vendor:
             res = build_part(self.project, part, write=False)
-            out = (res.shape, name)
+            shape = res.shape
+            if shape is None:
+                # ни STEP продавца, ни part.py: габаритная модель по артикулу (cadv/catalog.py).
+                # Только для показа — проверки пересечений по ней не идут.
+                from .catalog import shape_for
+                try:
+                    shape = shape_for(part.key, part.article, part.name, part.interfaces)
+                except Exception:  # noqa: BLE001
+                    shape = None
+                if shape is not None:
+                    self.from_catalog.add(part_id)
+            out = (shape, name)
         else:
             rev = self.project.revision(part_id, pinned) if pinned else self.project.latest(part_id)
             shape = None
@@ -369,6 +381,8 @@ def assembly_compound(project: Project, key: str, travel: dict[str, float] | Non
         shape, name = cache.get(inst.part_id, inst.pinned)
         if shape is None:
             continue
+        if inst.loc is None and inst.part_id in cache.from_catalog:
+            continue  # каталожная модель без места в сборке легла бы в начало координат
         moved = shape.moved(inst.location(t))
         c = moved.bounding_box().center()
         sig = (inst.part_id, round(c.X, 1), round(c.Y, 1), round(c.Z, 1))

@@ -39,7 +39,6 @@ prepare_extra() {
   ensure_data
   migrate_sites
   write_index
-  ask_secret_or_gen "${PREFIX}_OWNER_PASSWORD"
 }
 
 ask_secret_or_gen() {
@@ -434,6 +433,9 @@ compose_up() {
   migrate_sites
   write_index
   install_hooks
+  # И при update: сервер, развёрнутый до появления учёток, получает пароль
+  # владельца здесь — иначе после обновления на сайт не войти никому.
+  ask_secret_or_gen "${PREFIX}_OWNER_PASSWORD"
   # Блок общего Caddy — и при update: в нём перенаправления прежних поддоменов.
   [ -z "${DOMAIN:-}" ] || caddy_vhost
   $SUDO docker compose --profile builder build cadv-builder
@@ -518,6 +520,7 @@ cmd_update() {
   if wait_health; then
     say ""
     say "Обновлено до $(git rev-parse --short HEAD): $(git log -1 --pretty=%s)"
+    print_secrets
     return 0
   fi
 
