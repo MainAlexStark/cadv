@@ -20,7 +20,8 @@ PORT="8080"
 APP_DNS_HINT="(например cad.example.com)"
 
 USAGE_EXTRA='
-DNS: две A-записи на IP этого VPS — сам домен (cad.example.com) и wildcard
+Без своего домена: ./deploy.sh и Enter — адрес <ip>.sslip.io, DNS не нужен.
+Свой домен — DNS: две A-записи на IP этого VPS — сам домен (cad.example.com) и wildcard
 для проектов (*.cad.example.com). Есть IPv6 — ещё две AAAA так же.
 Пароль на просмотр (по умолчанию открыт): CADV_VIEWER_PASSWORD=… ./deploy.sh <домен>'
 
@@ -135,6 +136,9 @@ cmd_new_project() {
   DOMAIN="${code}.${DOMAIN}" wait_health || say "поддомен не ответил: проверьте wildcard-запись *.${DOMAIN} → IP этого VPS (dig +short ${code}.${DOMAIN})"
 
   cat <<NEWPROJ
+
+CADV_REPO=$(pwd)/repos/${code}.git
+CADV_SITE=https://${code}.${DOMAIN}
 
 Проект ${code} готов. На рабочей машине, в папке проекта, скажите Claude:
   «подключи проект к серверу $(git_remote_url "$code"), сайт https://${code}.${DOMAIN}»
@@ -492,7 +496,7 @@ usage() {
 ${APP} — развёртывание на VPS
 
   ./deploy.sh [домен]     развернуть или перенастроить на этот домен
-                          (без домена — спросит, предложив текущий)
+                          (без домена — спросит; по умолчанию текущий или <ip>.sslip.io)
   ./deploy.sh update      обновить до свежего коммита (с откатом при неудаче)
   ./deploy.sh status      что запущено и отвечает ли сервер
   ./deploy.sh logs        журнал сервера
@@ -509,22 +513,34 @@ USAGE
 }
 
 # ask_domain — запуск без аргумента: домен спрашивается, а не выводится справка.
-# Повторный запуск предлагает уже настроенный домен, чтобы Enter перенастроил
-# тот же сервер, а не требовал помнить, на какой домен он развёрнут.
-# Без терминала (cron, ssh без -t) спросить некого — тогда ошибка с подсказкой.
-ask_domain() {
-  local current=""
+# По умолчанию — уже настроенный домен (Enter перенастраивает тот же сервер),
+# а на новом сервере — <ip>.sslip.io: он сам указывает на этот VPS, и вместе
+# с поддоменами проектов работает без единой DNS-записи. Без терминала
+# (curl | sh, cadv connect по ssh) спросить некого — берётся то же значение.
+default_domain() {
+  local current="" ip=""
   [ -f "$ENV_FILE" ] && current="$(env_get "${PREFIX}_PUBLIC_URL" | sed 's#^https\?://##')"
+  if [ -n "$current" ]; then
+    printf '%s' "$current"
+    return
+  fi
+  ip="$(curl -4 -fsS -m 5 https://api.ipify.org 2>/dev/null || true)"
+  [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | head -1)"
+  [ -n "$ip" ] || die "не удалось узнать IP сервера: укажите домен, ./deploy.sh cad.example.com"
+  printf '%s.sslip.io' "$(printf '%s' "$ip" | tr . -)"
+}
+
+ask_domain() {
+  local def
+  def="$(default_domain)"
   if [ ! -t 0 ]; then
-    die "не указан домен. Запустите: ./deploy.sh <домен> ${APP_DNS_HINT}"
+    DOMAIN="$def"
+    say "домен: ${DOMAIN}"
+    return 0
   fi
   while :; do
-    if [ -n "$current" ]; then
-      read -r -p "Домен ${APP_DNS_HINT} [${current}]: " DOMAIN
-      DOMAIN="${DOMAIN:-$current}"
-    else
-      read -r -p "Домен ${APP_DNS_HINT}: " DOMAIN
-    fi
+    read -r -p "Домен ${APP_DNS_HINT}, Enter — ${def}: " DOMAIN
+    DOMAIN="${DOMAIN:-$def}"
     DOMAIN="$(printf '%s' "$DOMAIN" | sed 's#^https\?://##; s#/.*$##; s/[[:space:]]//g')"
     case "$DOMAIN" in
       *.*) return 0 ;;

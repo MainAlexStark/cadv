@@ -152,6 +152,15 @@ def make_tools(root: Path) -> dict[str, Any]:
         в project.yaml и отправляет все ветки и теги; сайт проекта сервер собирает сам."""
         return ops.set_remote(proj(), url, viewer_url)
 
+    def server_connect(host: str, domain: str | None = None) -> str:
+        """ИЗМЕНЯЕТ репозиторий и сервер: подключить проект к своему VPS одним действием.
+        host — как пользователь заходит по ssh (root@1.2.3.4 или просто IP). Если на сервере
+        ещё нет cadv, он ставится сам (Docker, HTTPS, просмотрщик; 5–10 минут), без domain адрес
+        будет <ip>.sslip.io — DNS не нужен. Дальше: репозиторий проекта на сервере, origin,
+        viewer_url, отправка; после этого каждый выпуск сам уходит на сервер и обновляет сайт.
+        Если сервер не пускает по ключу — ответ скажет, какую одну команду выполнить в терминале."""
+        return ops.server_connect(proj(), host, domain)
+
     def project_push() -> str:
         """Отправить ветки и теги на сервер проекта (после выпуска это делается само).
         Нужен, если прошлая отправка не удалась или изменения были без выпуска."""
@@ -196,7 +205,7 @@ def make_tools(root: Path) -> dict[str, Any]:
     return {f.__name__: f for f in (
         parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check, viewer_link,
         project_init, part_new, vendor_new, part_write, release, release_all, measure, mark,
-        branch_create, branch_merge, assembly_export, site_build, site_publish, project_remote, project_push)}
+        branch_create, branch_merge, assembly_export, site_build, site_publish, server_connect, project_remote, project_push)}
 
 
 def serve(root: Path) -> None:

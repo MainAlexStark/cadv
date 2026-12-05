@@ -140,3 +140,64 @@ def test_viewer_hooks_are_valid_bash():
     for f in ("hooks/post-receive", "hooks/cadv-build-site"):
         subprocess.run(["bash", "-n", str(root / f)], check=True)
     assert (root / "builder" / "Dockerfile").exists()
+
+
+def test_server_connect_installs_and_wires_project(frezer, monkeypatch):
+    """cadv connect: нет сервера → ставит, создаёт проект, подключает origin и viewer_url."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    from cadv import ops
+    from cadv.project import ProjectError
+
+    calls, wired = [], {}
+
+    def fake_run(cmd, **kw):
+        line = cmd[-1]
+        calls.append((cmd[-2], line))
+        if line.startswith("test -x"):
+            return SimpleNamespace(returncode=0, stdout="no\n", stderr="")
+        if "new-project" in line:
+            return SimpleNamespace(returncode=0, stderr="", stdout="...\nCADV_REPO=/opt/cadv/viewer/repos/frz.git\n"
+                                   "CADV_SITE=https://frz.5-6-7-8.sslip.io\n...")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(ops, "set_remote", lambda p, url, site: wired.update(url=url, site=site) or "ok")
+    out = ops.server_connect(frezer, "5.6.7.8", run=fake_run)
+    assert calls[0][0] == "root@5.6.7.8"
+    assert "install.sh | sh" in calls[1][1] and calls[2][1].endswith("new-project FRZ")
+    assert wired == {"url": "ssh://root@5.6.7.8/opt/cadv/viewer/repos/frz.git",
+                     "site": "https://frz.5-6-7-8.sslip.io"}
+    assert "сервер установлен" in out
+
+    def denied(cmd, **kw):
+        return SimpleNamespace(returncode=255, stdout="", stderr="root@5.6.7.8: Permission denied (publickey).")
+    with pytest.raises(ProjectError, match="ssh-copy-id root@5.6.7.8"):
+        ops.server_connect(frezer, "root@5.6.7.8", run=denied)
+
+
+def test_deploy_default_domain_is_sslip_without_terminal(tmp_path):
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    viewer = Path(__file__).resolve().parent.parent / "viewer"
+    subprocess.run(["sh", "-n", str(viewer / "install.sh")], check=True)
+    work = tmp_path / "viewer"
+    shutil.copytree(viewer, work, ignore=shutil.ignore_patterns("sites", "repos", "*.env"))
+    fb = tmp_path / "bin"
+    fb.mkdir()
+    (fb / "curl").write_text("#!/bin/sh\necho 5.6.7.8\n")
+    (fb / "curl").chmod(0o755)
+    # Только функция выбора домена: запуск целиком требует Docker.
+    script = (work / "deploy.sh").read_text().split('case "${1:-}" in')[0]
+    (work / "probe.sh").write_text(script + '\nask_domain </dev/null; echo "DOMAIN=$DOMAIN"\n')
+    env = {**os.environ, "PATH": f"{fb}{os.pathsep}{os.environ['PATH']}"}
+    out = subprocess.run(["bash", str(work / "probe.sh")], capture_output=True, text=True, env=env, check=True)
+    assert "DOMAIN=5-6-7-8.sslip.io" in out.stdout
+    (work / "deploy").mkdir(exist_ok=True)
+    (work / "deploy" / "cadv-viewer.env").write_text("CADV_VIEWER_PUBLIC_URL=https://cad.example.com\n")
+    out = subprocess.run(["bash", str(work / "probe.sh")], capture_output=True, text=True, env=env, check=True)
+    assert "DOMAIN=cad.example.com" in out.stdout

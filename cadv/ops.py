@@ -815,3 +815,64 @@ def set_remote(project: Project, url: str, viewer_url: str | None = None, push: 
         gitutil.push(project.root)
         msg.append("ветки и теги отправлены, сайт соберётся на сервере")
     return "\n".join(msg)
+
+
+INSTALL_URL = "https://raw.githubusercontent.com/MainAlexStark/cadv/master/viewer/install.sh"
+
+
+def _ssh_key_hint(host: str) -> str:
+    home = Path.home() / ".ssh"
+    have = any((home / k).exists() for k in ("id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"))
+    gen = "" if have else "ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519 && "
+    return (f"сервер {host} не пускает по ssh-ключу. Один раз в терминале: {gen}ssh-copy-id {host} "
+            "(спросит пароль от VPS из письма хостинга), затем повторите подключение")
+
+
+def server_connect(project: Project, host: str, domain: str | None = None, run=None) -> str:
+    """Подключить проект к своему серверу одним действием.
+
+    host — то, чем вы заходите на VPS по ssh (root@1.2.3.4). Если cadv на нём ещё нет,
+    сервер ставится (Docker, Caddy, просмотрщик; без domain — адрес <ip>.sslip.io).
+    Затем на сервере создаётся репозиторий проекта и сайт, у проекта появляется origin
+    и viewer_url, ветки и теги отправляются. Повторный вызов безопасен.
+    """
+    import re
+    import shlex
+    import subprocess
+
+    run = run or subprocess.run
+    host = host.strip().removeprefix("ssh://").rstrip("/")
+    if "@" not in host:
+        host = f"root@{host}"
+    ssh = [*gitutil.SSH_OPTS, host]
+
+    def remote(cmd: str, timeout: int) -> str:
+        proc = run([*ssh, cmd], capture_output=True, text=True, timeout=timeout)
+        if proc.returncode == 255 and ("Permission denied" in proc.stderr or "publickey" in proc.stderr):
+            raise ProjectError(_ssh_key_hint(host))
+        if proc.returncode != 0:
+            tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-8:])
+            raise ProjectError(f"на сервере {host} не получилось:\n{tail}")
+        return proc.stdout
+
+    steps = []
+    deploy = "/opt/cadv/viewer/deploy.sh"
+    if remote(f"test -x {deploy} && echo yes || echo no", 60).strip() != "yes":
+        # Docker и образ с build123d ставятся минут пять-десять.
+        arg = f" -s -- {shlex.quote(domain)}" if domain else ""
+        remote(f"curl -fsSL {INSTALL_URL} | sh{arg}", 1800)
+        steps.append(f"сервер установлен на {host}")
+    elif domain:
+        remote(f"{deploy} {shlex.quote(domain)}", 1800)
+        steps.append(f"сервер перенастроен на {domain}")
+    out = remote(f"{deploy} new-project {shlex.quote(project.code)}", 600)
+    repo = re.search(r"^CADV_REPO=(\S+)", out, re.M)
+    site = re.search(r"^CADV_SITE=(\S+)", out, re.M)
+    if not repo or not site:
+        raise ProjectError("сервер не вернул адрес репозитория — обновите его: ssh "
+                           f"{host} {deploy} update")
+    # ssh-адрес — тот же, по которому мы зашли: имя из sslip.io или домена
+    # дало бы второй вопрос о ключе хоста и лишнюю зависимость от DNS.
+    steps.append(set_remote(project, f"ssh://{host}{repo.group(1)}", site.group(1)))
+    steps.append(f"сайт проекта: {site.group(1)}/ (первая сборка — несколько минут)")
+    return "\n".join(steps)
