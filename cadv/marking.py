@@ -93,6 +93,17 @@ def face_plane(face: Face) -> Plane:
     return Plane(origin=face.center(), x_dir=x, z_dir=n)
 
 
+def placement_from_json(mk: dict[str, Any], tech: str, cfg: dict[str, Any] | None = None) -> Placement:
+    """Место надписи из манифеста ревизии (для показа номера в сборке)."""
+    n = Vector(*mk["normal"]).normalized()
+    up = Vector(0, 1, 0) if abs(n.Z) > 0.7 else Vector(0, 0, 1)
+    plane = Plane(origin=Vector(*mk["origin"]), x_dir=up.cross(n).normalized(), z_dir=n)
+    qr = mk.get("qr") or {}
+    tw, _ = text_size(mk["text"], mk["height"], resolve_font(tech, cfg), stroke_width(tech, cfg))
+    return Placement(-1, (n.X, n.Y, n.Z), plane, (0.0, 0.0), mk["height"], mk["text"], mk.get("angle", 0.0),
+                     mk.get("hidden", 0.0), qr.get("url"), qr.get("size", 0.0), tw)
+
+
 def text_sketch(text: str, height: float, font: str | None = None, width: float = 0.3):
     """Надпись: font="stroke" — однолинейный шрифт (штрихи шириной width), иначе контурный."""
     if font == "stroke":

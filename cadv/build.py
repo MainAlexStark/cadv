@@ -255,6 +255,56 @@ class DisplayCache:
     def __init__(self, project: Project):
         self.project = project
         self._cache: dict[tuple[str, str | None], tuple[Shape | None, str]] = {}
+        self._decals: dict[tuple, Shape | None] = {}
+
+    @staticmethod
+    def _released(part: Part, rev) -> Shape:
+        """model.step ревизии; у лазерных — сырая модель с гравировкой номера 0,1 мм из манифеста
+        (номер есть только в DXF, а в сборке его должно быть видно)."""
+        mk = rev.manifest.get("marking") or {}
+        what = ((rev.manifest.get("files") or {}).get("model.step") or {}).get("what", "")
+        if part.tech == "laser" and "origin" in mk and "для вида" not in what:  # выпуск до cadv 0.3
+            from .marking import apply_marking, placement_from_json
+            raw = import_step(str(rev.path / "model_raw.step"))
+            cfg = {k: v for k, v in (part.marking or {}).items() if k != "chosen"}
+            try:
+                return apply_marking(raw, placement_from_json(mk, "laser", cfg), "laser", cfg)
+            except Exception:  # noqa: BLE001 — показать хотя бы деталь
+                return raw
+        step = rev.path / "model.step"
+        return import_step(str(step if step.exists() else rev.path / "model_raw.step"))
+
+    def decal(self, part_id: str, pinned: Rev | None = None) -> Shape | None:
+        """Тёмная «краска» на дне канавки номера: в сборке номер читается в любом просмотрщике."""
+        key = ("decal", part_id, str(pinned) if pinned else None)
+        if key in self._decals:
+            return self._decals[key]
+        out = None
+        part = self.project.part(part_id)
+        rev = None if part.vendor else (self.project.revision(part_id, pinned) if pinned
+                                        else self.project.latest(part_id))
+        shape, name = self.get(part_id, pinned)
+        mk = (rev.manifest.get("marking") or {}) if rev and ".r" in name else {}
+        cfg = {k: v for k, v in (part.marking or {}).items() if k != "chosen"}
+        if "origin" in mk and cfg.get("mode", "engrave") == "engrave":
+            from build123d import Color, Pos, extrude
+
+            from .marking import (
+                DEFAULTS, LASER_VIEW_DEPTH, marking_sketch, placement_from_json, resolve_font, stroke_width,
+            )
+            try:
+                pl = placement_from_json(mk, part.tech, cfg)
+                depth = LASER_VIEW_DEPTH if part.tech == "laser" else float(
+                    cfg.get("depth", DEFAULTS[part.tech]["depth"]))
+                sk = marking_sketch(pl, resolve_font(part.tech, cfg), stroke_width(part.tech, cfg))
+                n = pl.normal_vec
+                out = Pos(*(n * -0.02)) * extrude(sk, amount=-(depth - 0.03))
+                out.label = f"номер {mk['text']}"
+                out.color = Color(0.12, 0.12, 0.12)
+            except Exception:  # noqa: BLE001 — без «краски», деталь всё равно покажем
+                out = None
+        self._decals[key] = out
+        return out
 
     def get(self, part_id: str, pinned: Rev | None = None) -> tuple[Shape | None, str]:
         key = (part_id, str(pinned) if pinned else None)
@@ -273,8 +323,7 @@ class DisplayCache:
                 if res.geom_hash != rev.manifest.get("geom_hash"):
                     shape, rev = res.shape, None  # изменена после выпуска
             if rev is not None:
-                step = rev.path / "model.step"
-                shape = import_step(str(step if step.exists() else rev.path / "model_raw.step"))
+                shape = self._released(part, rev)
                 name = f"{part.pn.with_rev(rev.rev)} {part.name}"
             else:
                 if shape is None:
@@ -314,9 +363,16 @@ def assembly_compound(project: Project, key: str, travel: dict[str, float] | Non
         if sig in placed:
             continue
         placed.add(sig)
-        moved.label = name + (f" [{inst.name}]" if inst.name else "")
+        label = name + (f" [{inst.name}]" if inst.name else "")
+        moved.label = label
         moved.color = part_color(project.part(inst.part_id))
-        children.append(moved)
+        decal = cache.decal(inst.part_id, inst.pinned)
+        if decal is not None:  # деталь — узел: тело и номер
+            d = decal.moved(inst.location(t))
+            d.label, d.color = decal.label, decal.color
+            children.append(Compound(label=label, children=[moved, d]))
+        else:
+            children.append(moved)
     for sub, n in la.assembly.subassemblies:
         for _ in range(n):
             children.append(assembly_compound(project, sub, t, cache, _seen + (key,), placed))
