@@ -14,8 +14,8 @@ def test_release_and_no_bump_on_refactor(frezer):
     assert r1.created and str(r1.rev) == "r1"
     m = json.loads((r1.path / "manifest.json").read_text())
     assert m["label"] == "FRZ-Z-01.r1" and m["marking"]["text"] == "FRZ-Z-01 r1"
-    # верх плиты в сборке axis_z закрыт корпусом гайки, едущим по ходу z → надпись уходит на переднюю грань
-    assert m["marking"]["face"] == "-Y" and m["marking"]["hidden"] <= 0.5
+    # над серединой плиты в сборке axis_z ездит корпус гайки → надпись только на видимом месте
+    assert m["marking"]["hidden"] <= 0.2
     assert "FRZ-Z-01/r1" in git(frezer.root, "tag")
     # гравировка сняла материал, а «сырая» модель — нет
     raw = import_step(str(r1.path / "model_raw.step"))
@@ -112,7 +112,10 @@ def test_release_avoids_covered_face(frezer):
           "assembly.add('FRZ-Z-01')\n"
           "assembly.add('FRZ-X-01', loc=Pos(0, 0, 30))\n")
     r = ops.release(Project(frezer.root), "FRZ-Z-01")
-    assert r.manifest["marking"]["face"] != "+Z" and r.manifest["marking"]["hidden"] <= 0.5
+    mk = r.manifest["marking"]
+    assert mk["hidden"] <= 0.2
+    if mk["face"] == "+Z":  # сверху видно только через окно 55×30 в плите X (центр 0, 40)
+        assert abs(mk["origin"][1] - 40) < 15 and abs(mk["origin"][0]) < 27
     assert not any("маркировка" in i.message for i in ops.check(Project(frezer.root), "cover"))
 
 

@@ -59,6 +59,10 @@ class Placement:
     def location(self):
         return self.plane.location * Pos(self.center[0], self.center[1], 0) * Rot(0, 0, self.angle)
 
+    @property
+    def normal_vec(self) -> Vector:
+        return Vector(*self.normal)
+
     def to_json(self) -> dict[str, Any]:
         o = self.location.position
         return {
@@ -93,14 +97,15 @@ def text_sketch(text: str, height: float, font: str | None = None):
     return Text(text, font_size=height, **kw)
 
 
-def _find_spots(local_face: Face, w: float, h: float, limit: int = 400):
-    """Центры прямоугольников w×h, целиком лежащих на грани (с отступом); от центра грани наружу."""
+def _find_spots(local_face: Face, w: float, h: float, limit: int = 400, step: float = 2.0):
+    """Центры прямоугольников w×h, целиком лежащих на грани (с отступом); от центра грани наружу.
+    step — шаг сетки; крупный шаг покрывает всю грань малым числом мест (для поиска видимого)."""
     bb = local_face.bounding_box()
     if bb.size.X < w or bb.size.Y < h:
         return
     cx0, cy0 = (bb.min.X + bb.max.X) / 2, (bb.min.Y + bb.max.Y) / 2
-    xs_n = max(1, int((bb.size.X - w) / 2.0))
-    ys_n = max(1, int((bb.size.Y - h) / 2.0))
+    xs_n = max(1, int((bb.size.X - w) / step))
+    ys_n = max(1, int((bb.size.Y - h) / step))
     xs = [bb.min.X + w / 2 + i * (bb.size.X - w) / xs_n for i in range(xs_n + 1)]
     ys = [bb.min.Y + h / 2 + j * (bb.size.Y - h) / ys_n for j in range(ys_n + 1)]
     candidates = sorted(((x, y) for x in xs for y in ys), key=lambda p: (p[0] - cx0) ** 2 + (p[1] - cy0) ** 2)
@@ -117,7 +122,11 @@ def _find_spot(local_face: Face, w: float, h: float) -> tuple[float, float] | No
     return next(_find_spots(local_face, w, h), None)
 
 
-def rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: float = 100.0) -> float:
+VISIBLE_MAX = 0.2  # видима: луч по нормали свободен, закрыт максимум один косой из 4 (1/6)
+
+
+def rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: float = 100.0,
+                 only_normal: bool = False) -> float:
     """Доля лучей (по нормали и под ±30° в 4 стороны), упирающихся в другие детали ближе reach."""
     import math
 
@@ -126,10 +135,10 @@ def rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: flo
     u = n.cross(t).normalized()
     v = n.cross(u).normalized()
     tan30 = math.tan(math.radians(30))
-    dirs = [n] + [(n + d * tan30).normalized() for d in (u, -u, v, -v)]
+    dirs = [n] if only_normal else [n] + [(n + d * tan30).normalized() for d in (u, -u, v, -v)]
     start = origin + n * 0.3
-    blocked = 0
-    for d in dirs:
+    blocked = 0.0
+    for k, d in enumerate(dirs):
         ray = Edge.make_line(start, start + d * reach)
         rbb = ray.bounding_box()
         for o in others:
@@ -137,9 +146,9 @@ def rays_blocked(origin: Vector, normal: Vector, others: list[Shape], reach: flo
                 continue
             inter = ray & o
             if inter is not None and len(inter.edges()) + len(inter.vertices()) > 0:
-                blocked += 1
+                blocked += 2 if k == 0 else 1  # луч по нормали весит вдвое: прямо над надписью — закрыто
                 break
-    return blocked / len(dirs)
+    return blocked / (len(dirs) + 1) if not only_normal else blocked / 2
 
 
 def _score(n: Vector, tech: str, area: float) -> tuple[float, float]:
@@ -165,8 +174,11 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
     if d is None:
         raise MarkingError(f"Маркировка для технологии {tech!r} не наносится")
     want = cfg.get("face", "auto")
-    if want != "auto" and want not in FACE_DIRS:
-        raise MarkingError(f"marking.face: {want!r}; допустимо auto, {', '.join(FACE_DIRS)}")
+    wants = [w.strip() for w in want.split("|")] if want != "auto" else []
+    for w in wants:
+        if w not in FACE_DIRS:
+            raise MarkingError(f"marking.face: {want!r}; допустимо auto, {', '.join(FACE_DIRS)} (или +Z|-Z)")
+    max_hidden = float(cfg.get("max_hidden", VISIBLE_MAX))
     heights = [float(cfg.get("height", d["height"]))]
     while heights[-1] - 1 >= d["min_height"]:
         heights.append(heights[-1] - 1)
@@ -200,7 +212,7 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
             if f.geom_type != GeomType.PLANE:
                 continue
             n = f.normal_at(f.center()).normalized()
-            if want != "auto" and n.dot(FACE_DIRS[want]) < 0.999:
+            if wants and all(n.dot(FACE_DIRS[w]) < 0.999 for w in wants):
                 continue
             if tech == "print" and n.Z < -0.9 and want == "auto":
                 continue  # нижняя грань лежит на столе
@@ -209,7 +221,9 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
             pref, area = _score(n, tech, f.area)
             for angle, (rw, rh) in ((0.0, (w, h)), (90.0, (h, w))):
                 tried = 0
-                for spot in _find_spots(local, rw, rh):
+                # с соседями — крупная сетка по всей грани: центр часто закрыт, а край виден
+                step = max(4.0, min(rw, rh)) if others else 2.0
+                for spot in _find_spots(local, rw, rh, step=step):
                     pl = Placement(i, (n.X, n.Y, n.Z), plane, spot, height, text, angle,
                                    qr_url=qr_url, qr_size=qs, text_w=tb.size.X)
                     if others:
@@ -218,22 +232,33 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
                             pl.hidden = 1.0
                         else:
                             tried += 1
-                            if tried > 12:
+                            if tried > 60:
                                 break
                             pl.hidden = max(rays_blocked(pl.location.position, n, st) for st in sets)
+                            if pl.hidden <= max_hidden:  # и концы надписи: через окно виден только центр
+                                hx, hy = (rw / 2 - MARGIN, 0) if angle == 0 else (0, rh / 2 - MARGIN)
+                                for k in (-1, 1):
+                                    end = (plane.location * Pos(spot[0] + k * hx, spot[1] + k * hy, 0)).position
+                                    if any(rays_blocked(end, n, st, only_normal=True) for st in sets):
+                                        pl.hidden = max(pl.hidden, 1 / 3)
+                                        break
                     # частично видимая грань «к оператору» лучше полностью видимого торца
                     score = (round(pref - 2 * pl.hidden, 2), area, -angle)
-                    if pl.hidden <= 0.5:
+                    if pl.hidden <= max_hidden:
                         if best is None or score > best[0]:
                             best = (score, pl)
                         if not others or pl.hidden == 0:
                             break
-                    elif fallback is None or score > fallback[0]:
+                    elif fallback is None or pl.hidden < fallback[1].hidden:
                         fallback = (score, pl)
         if best:
             return best[1]
-    if fallback:  # видимого места нет: лучшее из закрытых, release предупредит
-        return fallback[1]
+    if fallback:  # место есть, но в сборке закрыто: номер на невидимой грани не ставим
+        fb = fallback[1]
+        raise MarkingError(
+            f"Надпись «{text}» некуда поставить так, чтобы её было видно в сборке: лучшее место "
+            f"(грань {_dir_name(Vector(*fb.normal))}) закрыто на {fb.hidden:.0%}. Задайте marking.face/height, "
+            f"marking.max_hidden (доля закрытых лучей, сейчас {max_hidden}) или marking.enabled: false")
     raise MarkingError(f"Нет плоской грани, куда помещается надпись «{text}» (высота от {d['min_height']} мм)")
 
 
@@ -321,10 +346,16 @@ def export_laser_dxf(shape: Shape, placement: Placement | None, path: str,
     dxf.add_layer("ENGRAVE", color=ColorIndex.RED)
     dxf.add_shape(profile.edges(), layer="CUT")
     if placement is not None:
-        # надпись в координатах той же плоскости листа
+        # надпись в координатах той же плоскости листа; с обратной стороны она видна зеркально —
+        # отдельный слой: лист переворачивают, гравируют ENGRAVE_BACK
         world = marking_sketch(placement, cfg.get("font"))
         local = plane.to_local_coords(world)
-        dxf.add_shape(local.edges(), layer="ENGRAVE")
+        layer = "ENGRAVE"
+        if placement.normal_vec.dot(plane.z_dir) < 0:
+            local = Pos(0, 0, -local.bounding_box().center().Z) * local  # на плоскость листа
+            layer = "ENGRAVE_BACK"
+            dxf.add_layer(layer, color=ColorIndex.MAGENTA)
+        dxf.add_shape(local.edges(), layer=layer)
     dxf.write(path)
 
 
