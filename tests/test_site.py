@@ -306,3 +306,30 @@ def test_auth_login_invite_and_admin(tmp_path, monkeypatch):
         assert h["Location"] == "/"
     finally:
         srv.shutdown()
+
+
+def test_catalog_vendor_models():
+    """Покупная без STEP и part.py получает габаритную модель по артикулу."""
+    from cadv.catalog import shape_for
+    cases = {("BF12", "BF12", "Опора фиксированная BF12"): (25, 60, 43),
+             ("SFU1605", "SFU1605-400", "ШВП SFU1605 с гайкой"): (400, 48, 48),
+             ("MGN12", "MGN12-300", "Рельс MGN12"): (300, 12, 8),
+             ("M", "17HS4401", "Шаговый двигатель NEMA17"): (64, 42.3, 42.3)}
+    for args, size in cases.items():
+        bb = shape_for(*args, {}).bounding_box().size
+        assert [round(v, 1) for v in (bb.X, bb.Y, bb.Z)] == list(size), args
+    assert shape_for("PSU", "S-350-24", "Блок питания") is None
+    # размеры из интерфейсов важнее таблицы
+    bb = shape_for("BF12", "BF12", "Опора", {"axis_height": {"catalog": 30.0}}).bounding_box()
+    assert bb.size.Z >= 30 + 12
+
+
+def test_site_vendor_catalog_and_local_viewer(frezer, tmp_path):
+    from cadv.site import build_site
+    build_site(frezer, tmp_path / "s", build=False)
+    vendor = (tmp_path / "s" / "FRZ-Z-P02" / "index.html").read_text("utf-8")
+    assert "<model-viewer" in vendor and "упрощённая" in vendor
+    assert "../_cadv/model-viewer.min.js" in vendor and "googleapis" not in vendor
+    assert (tmp_path / "s" / "_cadv" / "model-viewer.min.js").stat().st_size > 500_000
+    index = (tmp_path / "s" / "index.html").read_text("utf-8")
+    assert "class=tile" in index and "FRZ-Z-P02/model.svg" in index
