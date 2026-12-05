@@ -100,6 +100,8 @@ def revision_verdict(project: Project, rev: Revision, revs: list[Revision],
 def _marking_note(mk: dict[str, Any] | None) -> str:
     if not mk:
         return "нет"
+    if mk.get("method") == "marker":
+        return f"«{mk.get('text')}» маркером"
     note = f"«{mk.get('text')}» на грани {mk.get('face')}, {mk.get('height')} мм"
     if mk.get("qr"):
         note += f" + QR {mk['qr']['size']} мм"

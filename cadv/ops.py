@@ -21,7 +21,8 @@ from .build import (
 )
 from .interfaces import canonical, effective_value
 from .marking import (
-    MarkingError, Placement, apply_marking, choose_placement, export_laser_dxf, laser_profile,
+    MarkingError, Placement, apply_marking, choose_placement, export_engrave_gcode, export_laser_dxf,
+    laser_profile, resolve_font,
     VISIBLE_MAX, rays_blocked, _dir_name,
 )
 from .naming import Rev, marking_text
@@ -206,8 +207,27 @@ class ReleaseResult:
     manifest: dict[str, Any] | None = None
 
 
+def refresh_assemblies(project: Project, part_id: str) -> str:
+    """Перевыгрузить STEP сборок с этой деталью (build/assemblies/), строка для отчёта."""
+    from .build import DisplayCache, assemblies_using, export_assembly
+
+    keys = assemblies_using(Project(project.root), part_id)
+    if not keys:
+        return ""
+    cache, done, failed = DisplayCache(Project(project.root)), [], []
+    for k in keys:
+        try:
+            export_assembly(cache.project, k, cache=cache)
+            done.append(k)
+        except Exception as e:  # noqa: BLE001 — сборка не должна ломать выпуск детали
+            failed.append(f"{k}: {e}")
+    out = f"\n  сборки обновлены: build/assemblies/{{{','.join(done)}}}.step" if done else ""
+    return out + "".join(f"\n  ! сборка не выгрузилась — {f}" for f in failed)
+
+
 def release(project: Project, part_id: str, force: bool = False, commit: bool = True,
-            marking: bool = True, use_assemblies: bool = True) -> ReleaseResult:
+            marking: bool = True, use_assemblies: bool = True,
+            export_assemblies: bool = True) -> ReleaseResult:
     part = project.part(part_id)
     if part.vendor:
         raise ProjectError(f"{part.id} покупная: ревизий нет, внесите замеры (cadv measure)")
@@ -243,7 +263,8 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
 
     placement: Placement | None = None
     cfg = {k: v for k, v in (part.marking or {}).items() if k != "chosen"}
-    if marking and cfg.get("enabled", True):
+    by_marker = cfg.get("method") == "marker"  # номер пишут маркером: места на детали нет
+    if marking and cfg.get("enabled", True) and not by_marker:
         if part.tech == "laser" and cfg.get("face", "auto") == "auto":
             plane, _ = laser_profile(res.shape)
             top = _dir_name(plane.z_dir)
@@ -266,13 +287,18 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
             raise ProjectError(f"{part.id}: {e}. Задайте marking.face/height в part.yaml или enabled: false") from e
     marked = apply_marking(res.shape, placement, part.tech, cfg) if placement else res.shape
     export_step(marked, str(out / "model.step"))
-    files["model.step"] = "деталь с маркировкой" if placement and part.tech != "laser" else "деталь"
+    files["model.step"] = ("деталь; номер 0,1 мм только для вида, резать по part.dxf" if part.tech == "laser"
+                           else "деталь с маркировкой" if placement else "деталь")
     if part.tech == "laser":
         export_laser_dxf(res.shape, placement, str(out / "part.dxf"), cfg)
         files["part.dxf"] = "контур CUT + слой ENGRAVE"
     if part.tech == "print":
         export_stl(marked, str(out / "model.stl"))
         files["model.stl"] = "для слайсера"
+    if part.tech == "mill" and placement and resolve_font("mill", cfg) == "stroke":
+        g = export_engrave_gcode(placement, str(out / "engrave.nc"), cfg, part.pn.with_rev(rev))
+        files["engrave.nc"] = (f"G-код гравировки номера V-фрезой: {g['strokes']} штрихов, "
+                               f"~{g['minutes']} мин")
 
     manifest = {
         "part": part.id,
@@ -287,7 +313,8 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
         "script_hash": res.script_hash,
         "summary": res.summary,
         "interfaces": res.reads,
-        "marking": placement.to_json() if placement else None,
+        "marking": placement.to_json() if placement else (
+            {"method": "marker", "text": text} if by_marker and marking else None),
         "branch": project.branch(),
         "source_commit": gitutil.head(project.root) if gitutil.is_repo(project.root) else None,
         "alias_of": None,
@@ -301,6 +328,11 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
     data[str(rev)] = {"status": "released", "ordered": 0, "made": 0, "installed": 0, "removed": 0}
     _dump_yaml(project._instances_path(part.id), data)
 
+    if by_marker and "chosen" in (part.marking or {}):  # старый выбор грани больше не действует
+        pyaml = part.path / "part.yaml"
+        meta = _load_yaml(pyaml)
+        meta.get("marking", {}).pop("chosen", None)
+        _dump_yaml(pyaml, meta)
     if placement:  # выбор грани записывается в part.yaml, его можно переопределить
         pyaml = part.path / "part.yaml"
         meta = _load_yaml(pyaml)
@@ -318,6 +350,8 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
                        f"cadv release {manifest['label']}")
         gitutil.tag(project.root, f"{part.id}/{rev}", f"{manifest['label']} {part.name}")
     msg = f"Выпущена {manifest['label']} (хэш {res.geom_hash})"
+    if export_assemblies:
+        msg += refresh_assemblies(project, part.id)
     if placement and part.tech == "laser" and placement.normal_vec.dot(laser_profile(res.shape)[0].z_dir) < 0:
         msg += "\n  номер на обратной стороне листа: слой ENGRAVE_BACK в part.dxf"
     return ReleaseResult(part.id, rev, True, msg, out, manifest)
@@ -466,7 +500,7 @@ def _check_marking_visibility(project: Project, la: LoadedAssembly, cache: Geome
                 continue
             rev = project.revision(part.id, inst.pinned) if inst.pinned else project.latest(part.id)
             mk = (rev.manifest.get("marking") if rev else None) or (part.marking or {}).get("chosen")
-            if not mk:
+            if not mk or "origin" not in mk:  # нет надписи или номер маркером
                 continue
             origin = (loc * _pos_loc(mk["origin"])).position  # координаты надписи — в системе детали
             normal = _rot(loc, Vector(*mk["normal"]))

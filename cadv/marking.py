@@ -23,11 +23,12 @@ from build123d import (
 )
 
 DEFAULTS = {
-    "mill": {"height": 5.0, "min_height": 4.0, "depth": 0.25},
+    "mill": {"height": 5.0, "min_height": 4.0, "depth": 0.25, "font": "stroke", "tool_angle": 60.0},
     "laser": {"height": 6.0, "min_height": 5.0, "depth": 0.0},
     "print": {"height": 6.0, "min_height": 5.0, "depth": 0.5},
 }
 MARGIN = 2.0
+LASER_VIEW_DEPTH = 0.1
 CONTACT_GAP = 0.5
 
 FACE_DIRS = {
@@ -92,9 +93,47 @@ def face_plane(face: Face) -> Plane:
     return Plane(origin=face.center(), x_dir=x, z_dir=n)
 
 
-def text_sketch(text: str, height: float, font: str | None = None):
+def placement_from_json(mk: dict[str, Any], tech: str, cfg: dict[str, Any] | None = None) -> Placement:
+    """Место надписи из манифеста ревизии (для показа номера в сборке)."""
+    n = Vector(*mk["normal"]).normalized()
+    up = Vector(0, 1, 0) if abs(n.Z) > 0.7 else Vector(0, 0, 1)
+    plane = Plane(origin=Vector(*mk["origin"]), x_dir=up.cross(n).normalized(), z_dir=n)
+    qr = mk.get("qr") or {}
+    tw, _ = text_size(mk["text"], mk["height"], resolve_font(tech, cfg), stroke_width(tech, cfg))
+    return Placement(-1, (n.X, n.Y, n.Z), plane, (0.0, 0.0), mk["height"], mk["text"], mk.get("angle", 0.0),
+                     mk.get("hidden", 0.0), qr.get("url"), qr.get("size", 0.0), tw)
+
+
+def text_sketch(text: str, height: float, font: str | None = None, width: float = 0.3):
+    """Надпись: font="stroke" — однолинейный шрифт (штрихи шириной width), иначе контурный."""
+    if font == "stroke":
+        from .stroke import stroke_sketch
+        return stroke_sketch(text, height, width)
     kw = {"font": font} if font else {}
     return Text(text, font_size=height, **kw)
+
+
+def text_size(text: str, height: float, font: str | None = None, width: float = 0.3) -> tuple[float, float]:
+    if font == "stroke":
+        from .stroke import stroke_size
+        w, h = stroke_size(text, height)
+        return w + width, h + width
+    bb = text_sketch(text, height, font).bounding_box()
+    return bb.size.X, bb.size.Y
+
+
+def resolve_font(tech: str, cfg: dict[str, Any] | None) -> str | None:
+    cfg = cfg or {}
+    return cfg.get("font", DEFAULTS.get(tech, {}).get("font"))
+
+
+def stroke_width(tech: str, cfg: dict[str, Any] | None) -> float:
+    """Ширина штриха однолинейного шрифта: канавка V-фрезы на глубине гравировки."""
+    from .stroke import v_bit_width
+    cfg = cfg or {}
+    d = DEFAULTS.get(tech, {})
+    depth = float(cfg.get("depth", d.get("depth", 0.25))) or 0.25
+    return max(0.2, v_bit_width(depth, float(cfg.get("tool_angle", d.get("tool_angle", 60.0)))))
 
 
 def _find_spots(local_face: Face, w: float, h: float, limit: int = 400, step: float = 2.0):
@@ -202,11 +241,10 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
     faces = list(shape.faces())
     fallback: tuple[tuple, Placement] | None = None
     for height in heights:
-        sk = text_sketch(text, height, cfg.get("font"))
-        tb = sk.bounding_box()
+        tw, th = text_size(text, height, resolve_font(tech, cfg), stroke_width(tech, cfg))
         qs = qr_size_for(qr_url) if qr_url else 0.0
-        w = tb.size.X + 2 * MARGIN + (QR_GAP + qs if qr_url else 0)
-        h = max(tb.size.Y, qs) + 2 * MARGIN
+        w = tw + 2 * MARGIN + (QR_GAP + qs if qr_url else 0)
+        h = max(th, qs) + 2 * MARGIN
         best: tuple[tuple, Placement] | None = None
         for i, f in enumerate(faces):
             if f.geom_type != GeomType.PLANE:
@@ -225,7 +263,7 @@ def choose_placement(shape: Shape, text: str, tech: str, cfg: dict[str, Any] | N
                 step = max(4.0, min(rw, rh)) if others else 2.0
                 for spot in _find_spots(local, rw, rh, step=step):
                     pl = Placement(i, (n.X, n.Y, n.Z), plane, spot, height, text, angle,
-                                   qr_url=qr_url, qr_size=qs, text_w=tb.size.X)
+                                   qr_url=qr_url, qr_size=qs, text_w=tw)
                     if others:
                         region = plane.location * Pos(spot[0], spot[1], 0) * Rectangle(rw, rh)
                         if contact(region):
@@ -300,9 +338,9 @@ def qr_face(url: str, size: float):
     return out
 
 
-def marking_sketch(placement: Placement, font: str | None = None):
+def marking_sketch(placement: Placement, font: str | None = None, width: float = 0.3):
     """Надпись (и QR, если есть) уже на месте: грани в системе детали."""
-    sk = text_sketch(placement.text, placement.height, font)
+    sk = text_sketch(placement.text, placement.height, font, width)
     if not placement.qr_url:
         return placement.location * sk
     shift = (placement.qr_size + QR_GAP) / 2
@@ -312,13 +350,14 @@ def marking_sketch(placement: Placement, font: str | None = None):
 
 
 def apply_marking(shape: Shape, placement: Placement, tech: str, cfg: dict[str, Any] | None = None) -> Shape:
-    """Нанести надпись на 3D-деталь (фрезер, печать). Для лазера возвращает форму без изменений."""
+    """Нанести надпись на 3D-деталь (фрезер, печать; лазер — 0,1 мм только для вида)."""
     cfg = cfg or {}
-    if tech == "laser":
-        return shape
+    if tech == "laser":  # режут по DXF; в STEP — неглубокая гравировка, чтобы номер был виден в сборке
+        sk = marking_sketch(placement, resolve_font(tech, cfg))
+        return shape - extrude(sk, amount=-LASER_VIEW_DEPTH)
     depth = float(cfg.get("depth", DEFAULTS[tech]["depth"]))
     mode = cfg.get("mode", "engrave")
-    sk = marking_sketch(placement, cfg.get("font"))
+    sk = marking_sketch(placement, resolve_font(tech, cfg), stroke_width(tech, cfg))
     if mode == "emboss":
         return shape + extrude(sk, amount=depth)
     return shape - extrude(sk, amount=-depth)
@@ -348,7 +387,7 @@ def export_laser_dxf(shape: Shape, placement: Placement | None, path: str,
     if placement is not None:
         # надпись в координатах той же плоскости листа; с обратной стороны она видна зеркально —
         # отдельный слой: лист переворачивают, гравируют ENGRAVE_BACK
-        world = marking_sketch(placement, cfg.get("font"))
+        world = marking_sketch(placement, resolve_font("laser", cfg))
         local = plane.to_local_coords(world)
         layer = "ENGRAVE"
         if placement.normal_vec.dot(plane.z_dir) < 0:
@@ -362,3 +401,61 @@ def export_laser_dxf(shape: Shape, placement: Placement | None, path: str,
 def axis_of(placement: Placement) -> Axis:
     loc = placement.location
     return Axis(loc.position, Vector(*placement.normal))
+
+
+GCODE_DEFAULTS = {"feed": 300.0, "plunge": 100.0, "rpm": 12000, "safe_z": 3.0}
+
+
+def export_engrave_gcode(placement: Placement, path: str, cfg: dict[str, Any] | None = None,
+                         label: str = "") -> dict[str, Any]:
+    """G-код гравировки номера V-фрезой однолинейным шрифтом — отдельная операция в конце.
+
+    Система координат программы: X0 Y0 — центр надписи, Z0 — поверхность грани, ось X
+    программы — направление plane.x_dir грани (пишется в шапке в координатах детали)."""
+    import math
+
+    from .stroke import stroke_paths
+
+    cfg = cfg or {}
+    g = {k: cfg.get(k, v) for k, v in GCODE_DEFAULTS.items()}
+    depth = float(cfg.get("depth", DEFAULTS["mill"]["depth"]))
+    a = math.radians(placement.angle)
+    ca, sa = math.cos(a), math.sin(a)
+    paths = [[(x * ca - y * sa, x * sa + y * ca) for x, y in p] for p in stroke_paths(placement.text, placement.height)]
+    # порядок штрихов: ближайший следующий, штрих можно пройти в обратную сторону
+    order, pos, rest = [], (0.0, 0.0), list(paths)
+    while rest:
+        best = min(range(len(rest)), key=lambda i: min(math.dist(pos, rest[i][0]), math.dist(pos, rest[i][-1])))
+        p = rest.pop(best)
+        if math.dist(pos, p[-1]) < math.dist(pos, p[0]):
+            p = p[::-1]
+        order.append(p)
+        pos = p[-1]
+    o = placement.location.position
+    xd = placement.plane.x_dir  # точки уже повёрнуты на angle внутри плоскости
+    n = placement.normal_vec
+    f = lambda v: f"{v:.3f}".rstrip("0").rstrip(".") if abs(v) > 5e-4 else "0"  # noqa: E731
+    lines = [
+        f"(cadv: гравировка {label} «{placement.text}»)",
+        f"(грань {_dir_name(n)}; нормаль {f(n.X)} {f(n.Y)} {f(n.Z)} — ось Z программы)",
+        f"(X0 Y0 = центр надписи, в координатах детали {f(o.X)} {f(o.Y)} {f(o.Z)}; Z0 = поверхность грани)",
+        f"(ось X программы в координатах детали: {f(xd.X)} {f(xd.Y)} {f(xd.Z)})",
+        f"(инструмент: V-фреза {cfg.get('tool_angle', DEFAULTS['mill']['tool_angle'])} град., глубина {depth} мм)",
+        "G21 G90 G17 G94",
+        f"M3 S{int(g['rpm'])}",
+        f"G0 Z{f(g['safe_z'])}",
+    ]
+    cut = 0.0
+    for p in order:
+        lines.append(f"G0 X{f(p[0][0])} Y{f(p[0][1])}")
+        lines.append(f"G1 Z{f(-depth)} F{f(g['plunge'])}")
+        first = True
+        for (x0, y0), (x, y) in zip(p, p[1:]):
+            lines.append(f"G1 X{f(x)} Y{f(y)}" + (f" F{f(g['feed'])}" if first else ""))
+            cut += math.dist((x0, y0), (x, y))
+            first = False
+        lines.append(f"G0 Z{f(g['safe_z'])}")
+    lines += ["M5", "G0 Z{0}".format(f(g["safe_z"] + 10)), "M30", ""]
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines))
+    return {"strokes": len(order), "cut_mm": round(cut, 1), "minutes": round(cut / float(g["feed"]) + 0.1 * len(order), 1)}
