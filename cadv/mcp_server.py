@@ -161,6 +161,16 @@ def make_tools(root: Path) -> dict[str, Any]:
         Если сервер не пускает по ключу — ответ скажет, какую одну команду выполнить в терминале."""
         return ops.server_connect(proj(), host, domain)
 
+    def user_invite(name: str, admin: bool = False) -> str:
+        """ИЗМЕНЯЕТ сервер: пригласить человека на сайт организации («добавь Ивана на сайт»).
+        Возвращает ссылку-приглашение на 7 дней — по ней человек сам задаёт пароль; передайте её
+        пользователю. admin=True — сможет сам приглашать людей (страница /admin на сайте)."""
+        return ops.user_invite(proj(), name, admin)
+
+    def users_list() -> str:
+        """Кто есть на сайте организации (имена, кто администратор)."""
+        return _clip(ops.users_list(proj()))
+
     def project_push() -> str:
         """Отправить ветки и теги на сервер проекта (после выпуска это делается само).
         Нужен, если прошлая отправка не удалась или изменения были без выпуска."""
@@ -205,7 +215,7 @@ def make_tools(root: Path) -> dict[str, Any]:
     return {f.__name__: f for f in (
         parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check, viewer_link,
         project_init, part_new, vendor_new, part_write, release, release_all, measure, mark,
-        branch_create, branch_merge, assembly_export, site_build, site_publish, server_connect, project_remote, project_push)}
+        branch_create, branch_merge, assembly_export, site_build, site_publish, server_connect, project_remote, project_push, user_invite, users_list)}
 
 
 def serve(root: Path) -> None:

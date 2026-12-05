@@ -860,8 +860,11 @@ def server_connect(project: Project, host: str, domain: str | None = None, run=N
     if remote(f"test -x {deploy} && echo yes || echo no", 60).strip() != "yes":
         # Docker и образ с build123d ставятся минут пять-десять.
         arg = f" -s -- {shlex.quote(domain)}" if domain else ""
-        remote(f"curl -fsSL {INSTALL_URL} | sh{arg}", 1800)
+        out = remote(f"curl -fsSL {INSTALL_URL} | sh{arg}", 1800)
         steps.append(f"сервер установлен на {host}")
+        login = re.search(r"Вход владельца:\s*(.+)", out)
+        if login:  # сообщить человеку один раз; потом — ./deploy.sh secrets на сервере
+            steps.append(f"вход на сайт: {login.group(1).strip()} (имя / пароль); людей — «пригласи Ивана на сайт»")
     elif domain:
         remote(f"{deploy} {shlex.quote(domain)}", 1800)
         steps.append(f"сервер перенастроен на {domain}")
@@ -876,3 +879,45 @@ def server_connect(project: Project, host: str, domain: str | None = None, run=N
     steps.append(set_remote(project, f"ssh://{host}{repo.group(1)}", site.group(1)))
     steps.append(f"сайт проекта: {site.group(1)}/ (первая сборка — несколько минут)")
     return "\n".join(steps)
+
+
+def _server_host(project: Project) -> str:
+    """Сервер проекта — из git-адреса origin (ssh://root@host/…)."""
+    import re
+    url = gitutil.remote_url(project.root) or ""
+    m = re.match(r"ssh://([^/]+)/", url) or re.match(r"([^:/]+@[^:/]+):", url)
+    if not m:
+        raise ProjectError("проект не подключён к серверу: «подключи проект к серверу 1.2.3.4» (cadv connect)")
+    return m.group(1)
+
+
+def _server_run(project: Project, args: str, run=None, timeout: int = 120) -> str:
+    import subprocess
+    run = run or subprocess.run
+    host = _server_host(project)
+    proc = run([*gitutil.SSH_OPTS, host, f"/opt/cadv/viewer/deploy.sh {args}"],
+               capture_output=True, text=True, timeout=timeout)
+    if proc.returncode == 255 and ("Permission denied" in proc.stderr or "publickey" in proc.stderr):
+        raise ProjectError(_ssh_key_hint(host))
+    if proc.returncode != 0:
+        tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-6:])
+        raise ProjectError(f"на сервере {host} не получилось:\n{tail}")
+    return proc.stdout
+
+
+def user_invite(project: Project, name: str, admin: bool = False, run=None) -> str:
+    """Пригласить человека на сайт организации: ссылка, по которой он сам задаёт пароль."""
+    import re
+    import shlex
+    out = _server_run(project, f"user-add {shlex.quote(name)}" + (" --admin" if admin else ""), run)
+    m = re.search(r"CADV_INVITE=(\S+)", out)
+    if not m:
+        raise ProjectError("сервер не вернул ссылку: обновите его (ssh … /opt/cadv/viewer/deploy.sh update)")
+    return (f"Ссылка для {name}{' (администратор)' if admin else ''}: {m.group(1)}\n"
+            "Действует 7 дней; по ней человек сам задаёт пароль. Список людей — на сайте, /admin.")
+
+
+def users_list(project: Project, run=None) -> list[dict[str, Any]]:
+    out = _server_run(project, "users", run)
+    return [{"name": n, "admin": rest.strip() == "admin"}
+            for n, _, rest in (line.partition("\t") for line in out.splitlines() if line.strip())]

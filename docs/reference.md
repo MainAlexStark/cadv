@@ -104,7 +104,7 @@ plunge: 100, rpm: 12000, safe_z: 3, tool_angle: 60, depth: 0.25}`.
 |---|---|
 | `parts_list`, `part_history`, `part_source`, `part_diff` | `project_init`, `part_new`, `vendor_new`, `part_write` (пишет скрипт и сразу собирает) |
 | `stale_check`, `where_used`, `bom`, `check` | `release`, `release_all`, `measure`, `mark` |
-| `viewer_link`, `assembly_export`, `site_build` | `server_connect`, `project_push`, `project_remote`, `branch_create`, `branch_merge`, `site_publish` |
+| `viewer_link`, `assembly_export`, `site_build`, `users_list` | `server_connect`, `project_push`, `project_remote`, `user_invite`, `branch_create`, `branch_merge`, `site_publish` |
 
 Сервер ищет `project.yaml` от папки запуска вверх. Изменяющие инструменты помечены в описании «ИЗМЕНЯЕТ»,
 каждый выпуск — коммит и тег в git проекта, так что любой шаг откатывается.
@@ -140,7 +140,8 @@ cd ~/slider && cadv status && cadv release SLD-R-01 && cadv bom && cadv site && 
 | `cadv site [--out site] [--no-build]` | статический веб-просмотрщик (см. ниже) |
 | `cadv publish [--to user@host:путь]` | собрать сайт и залить на VPS (`viewer_publish`) |
 | `cadv connect root@1.2.3.4 [--domain …]` | подключить проект к своему VPS (сервер поставится сам) |
-| `cadv remote ssh://… --site https://frz.cad.example.com` | подключить к уже созданному репозиторию |
+| `cadv remote ssh://… --site https://cad.example.com/p/frz` | подключить к уже созданному репозиторию |
+| `cadv user [ИМЯ] [--admin]` | люди на сайте: список или приглашение |
 | `cadv push` | отправить ветки и теги на сервер (после `release` — само) |
 | `cadv mcp` | MCP-сервер (stdio) для Claude |
 
@@ -148,28 +149,31 @@ cd ~/slider && cadv status && cadv release SLD-R-01 && cadv bom && cadv site && 
 
 ## Свой домен и сервер
 
-У регистратора домена (или в Cloudflare) заведите **две A-записи** на IP вашего VPS:
+Сайт один на контору: `https://cad.example.com/` — список проектов, `/p/<код>/` — проект, `/admin` — пользователи.
+Нужна одна DNS-запись `A` `cad` → IP сервера (есть IPv6 — ещё `AAAA`). В Cloudflare — «DNS only» (серое облако),
+иначе Caddy не получит сертификат. Без своего домена работает адрес `<ip>.sslip.io`.
 
-| Тип | Имя | Значение | Зачем |
-|---|---|---|---|
-| `A` | `cad` | `1.2.3.4` | `cad.example.com`: список проектов |
-| `A` | `*.cad` | `1.2.3.4` | `frz.cad.example.com`, `sld.cad.example.com`… — сайт каждого проекта |
+| Где | Что |
+|---|---|
+| `/opt/cadv` | код cadv; `viewer/deploy.sh` — развёртывание, обновление, проекты, люди |
+| `/var/lib/cadv/repos/<код>.git` | хранилища проектов (git) |
+| `/var/lib/cadv/sites/p/<код>/` | собранные сайты проектов (пересобираются после каждой отправки) |
+| `/var/lib/cadv/auth/users.json` | учётные записи (пароли — PBKDF2) |
+| `/opt/cadv/viewer/deploy/cadv-viewer.env` | адрес сайта, пароль владельца |
 
-Вторая запись wildcard («звёздочка»): она одна покрывает все будущие поддомены проектов, и к регистратору
-больше ходить не придётся. Если у VPS есть IPv6, добавьте две такие же записи типа `AAAA`.
-В Cloudflare выключите для них проксирование (серое облако, «DNS only»), иначе Caddy не получит сертификаты.
-Проверка: `dig +short frz.cad.example.com` должен вернуть IP сервера.
+Данные лежат отдельно от кода: обновление или новая установка `/opt/cadv` их не трогают.
 
-**Сертификаты.** Caddy получает обычный сертификат Let's Encrypt на каждый поддомен сам, по HTTP. Нужно только,
-чтобы были открыты порты 80 и 443. Один wildcard-сертификат на `*.cad.example.com` мы намеренно не берём:
-его выдают только через DNS-challenge, а для этого общий Caddy пришлось бы пересобрать с плагином вашего
-DNS-провайдера и отдать ему API-токен регистратора. Это поменяло бы прокси всех MCP-серверов машины.
+| Команда на сервере (`/opt/cadv/viewer/deploy.sh`) | |
+|---|---|
+| `cad.example.com` или без аргумента | развернуть или перенастроить (без домена — `<ip>.sslip.io`) |
+| `new-project КОД` | хранилище проекта и сайт `/p/код/` (обычно это делает `cadv connect`) |
+| `user-add ИМЯ [--admin]` / `users` | ссылка-приглашение / кто есть |
+| `secrets` | адрес сайта и вход владельца (`admin`) |
+| `projects`, `update`, `status`, `logs`, `restart`, `down` | как у MCP-серверов |
 
-Развёртывание устроено как у наших MCP-серверов: общий Caddy с HTTPS в `/opt/infrastructure`, сеть `mcp-network`,
-`deploy.sh` на сервере (`/opt/cadv/viewer`). Его команды: `new-project КОД`, `projects`, `update`, `status`, `logs`,
-`secrets`, `down`. Чтобы закрыть сайты паролем, задайте `CADV_VIEWER_PASSWORD` в `viewer/deploy/cadv-viewer.env`,
-затем выполните `./deploy.sh restart`. Журнал сборки сайта: `repos/<код>.git/site-build.log`.
-Проект на другой машине: `git clone ssh://root@1.2.3.4/opt/cadv/viewer/repos/frz.git`.
+`CADV_VIEWER_OPEN=true` в env — сайт без входа. Журнал сборки сайта: `/var/lib/cadv/repos/<код>.git/site-build.log`.
+Прежние адреса `<код>.<домен>` перенаправляются на `/p/<код>/`. Проект на другой машине:
+`git clone ssh://root@1.2.3.4/var/lib/cadv/repos/frz.git`.
 
 ## Разработка
 
