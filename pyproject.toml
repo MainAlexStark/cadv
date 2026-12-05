@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cadv"
-version = "0.4.0"
+version = "0.5.0"
 description = "Система учёта версий для CAD-проектов на build123d: номера, ревизии, интерфейсы, маркировка, ветки"
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -22,7 +22,7 @@ cadv = "cadv.cli:main"
 packages = ["cadv"]
 
 [tool.setuptools.package-data]
-cadv = ["static/*.js"]
+cadv = ["static/*.js", "static/three/*.js", "static/three/jsm/*/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import ezdxf
 
@@ -44,8 +45,26 @@ def test_site_pages_and_banners(frezer):
     # 3D: покупные, каждая сборка (со STEP), проект целиком и каждый узел
     assert any((out / "assemblies").glob("*.glb")) and any((out / "assemblies").glob("*.step"))
     index = (out / "index.html").read_text()
-    assert (out / "project.glb").exists() and "весь проект" in index
-    assert (out / "node-Z.glb").exists() and "Z · " in index
+    data = json.loads(index.split("id=cadv-data>")[1].split("</script>")[0])
+    assert data["placements"] and "Z" in data["nodes"] and "_cadv/viewer.js" in index
+    assert data["current"]["FRZ-Z-01"] == "r2" and all(len(pl["m"]) == 16 for pl in data["placements"])
+    assert (out / "_cadv" / "three" / "three.module.min.js").exists()
+    hist = (out / "versions.html").read_text()
+    assert "История изделия" in hist and "vv-base" in hist
+
+
+def test_history_versions(frezer, monkeypatch):
+    from cadv import history
+    p = Project(frezer.root)
+    ops.release(p, "FRZ-Z-01")
+    script = p.part("FRZ-Z-01").script
+    write(script, script.read_text().replace("L, W, T = 200, 120, 15", "L, W, T = 210, 120, 15"))
+    ops.release(Project(frezer.root), "FRZ-Z-01")
+    assert len(history.versions(p)) == 1  # выпуски подряд — одна версия
+    monkeypatch.setattr(history, "SESSION_GAP", 0)
+    vs = history.versions(p)
+    assert [v["released"] for v in vs][-2:] == [["FRZ-Z-01.r1"], ["FRZ-Z-01.r2"]]
+    assert vs[-1]["revs"]["FRZ-Z-01"] == "r2"
 
 
 def test_publish_rsyncs_built_site(frezer, monkeypatch):
@@ -224,7 +243,7 @@ def test_site_vendor_parts_in_3d(tmp_path):
         assert (out / pid / "model.glb").exists(), pid
         assert "model-viewer" in (out / pid / "index.html").read_text()
     assert "по каталогу" in (out / "SLD-R-P01" / "index.html").read_text()
-    assert (out / "node-R.glb").exists() and (out / "assemblies" / "slider.lo.glb").exists()
+    assert (out / "assemblies" / "slider.lo.glb").exists() and "cadv-data" in (out / "index.html").read_text()
 
 
 def test_user_invite_over_ssh(frezer):
