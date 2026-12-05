@@ -5,6 +5,7 @@
 # блок в Caddyfile по маркерам, ожидание /healthz, откат при неудачном обновлении.
 #
 #   ./deploy.sh cad.example.com     развернуть
+#   ./deploy.sh                     то же, домен спросит
 #   ./deploy.sh update              обновить
 #   ./deploy.sh publish-target      куда заливать сайты (для project.yaml)
 #
@@ -377,7 +378,8 @@ usage() {
   cat <<USAGE
 ${APP} — развёртывание на VPS
 
-  ./deploy.sh <домен>     развернуть или перенастроить на этот домен
+  ./deploy.sh [домен]     развернуть или перенастроить на этот домен
+                          (без домена — спросит, предложив текущий)
   ./deploy.sh update      обновить до свежего коммита (с откатом при неудаче)
   ./deploy.sh status      что запущено и отвечает ли сервер
   ./deploy.sh logs        журнал сервера
@@ -391,8 +393,34 @@ ${USAGE_EXTRA}
 USAGE
 }
 
+# ask_domain — запуск без аргумента: домен спрашивается, а не выводится справка.
+# Повторный запуск предлагает уже настроенный домен, чтобы Enter перенастроил
+# тот же сервер, а не требовал помнить, на какой домен он развёрнут.
+# Без терминала (cron, ssh без -t) спросить некого — тогда ошибка с подсказкой.
+ask_domain() {
+  local current=""
+  [ -f "$ENV_FILE" ] && current="$(env_get "${PREFIX}_PUBLIC_URL" | sed 's#^https\?://##')"
+  if [ ! -t 0 ]; then
+    die "не указан домен. Запустите: ./deploy.sh <домен> ${APP_DNS_HINT}"
+  fi
+  while :; do
+    if [ -n "$current" ]; then
+      read -r -p "Домен ${APP_DNS_HINT} [${current}]: " DOMAIN
+      DOMAIN="${DOMAIN:-$current}"
+    else
+      read -r -p "Домен ${APP_DNS_HINT}: " DOMAIN
+    fi
+    DOMAIN="$(printf '%s' "$DOMAIN" | sed 's#^https\?://##; s#/.*$##; s/[[:space:]]//g')"
+    case "$DOMAIN" in
+      *.*) return 0 ;;
+      *)   echo "«${DOMAIN}» не похоже на домен, нужен вид cad.example.com" >&2 ;;
+    esac
+  done
+}
+
 case "${1:-}" in
-  ""|-h|--help|help) usage ;;
+  "")      ask_domain; cmd_install ;;
+  -h|--help|help) usage ;;
   update)  cmd_update ;;
   status)  cmd_status ;;
   logs)    cmd_logs ;;

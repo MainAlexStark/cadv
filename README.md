@@ -97,6 +97,8 @@ claude mcp add cadv -- uvx --python 3.12 --from git+https://github.com/MainAlexS
 git clone https://github.com/MainAlexStark/cadv /opt/cadv && /opt/cadv/viewer/deploy.sh cad.example.com
 ```
 
+Домен можно не указывать: `deploy.sh` спросит его сам (при повторном запуске предложит текущий).
+
 Скрипт поднимет контейнер `cadv-viewer` (Caddy как файловый сервер), впишет блок в общий Caddyfile,
 дождётся `/healthz` и напечатает две строки для `project.yaml`:
 
