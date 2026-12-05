@@ -111,7 +111,7 @@ def _page(title: str, body: str, depth: int, extra_head: str = "") -> str:
             f"<header><a class=brand href='{up}index.html'><span class=logo>{_e(code or 'cadv')}</span>"
             f"{_e(name)}</a>"
             f"<nav><a href='{up}index.html#model'>3D</a><a href='{up}index.html#parts'>Детали</a>"
-            f"<a href='{up}index.html#asm'>Сборки</a>"
+            f"<a href='{up}index.html#asm'>Сборки</a><a href='{up}versions.html'>История</a>"
             + (f"<a href='{_e(_ORG)}'>Все проекты</a><a href='{_e(_ORG)}logout'>Выйти</a>" if _ORG else "")
             + f"</nav></header><main>{body}</main>"
             f"<footer>cadv · учёт версий деталей</footer></body></html>")
@@ -391,6 +391,115 @@ def _assembly_views(project: Project, key: str, disp: Any, out_dir: Path) -> tup
     return views, main
 
 
+VIEWER_CSS = """
+.vbar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin:0 0 14px}
+.seg{display:inline-flex;flex-wrap:wrap;gap:4px;background:#e9edf3;padding:4px;border-radius:12px}
+.seg button{font:inherit;font-size:13.5px;font-weight:500;border:0;background:none;padding:6px 13px;border-radius:9px;cursor:pointer;color:var(--mut)}
+.seg button.on{background:#fff;color:var(--fg);box-shadow:0 1px 3px rgba(15,23,42,.12)}
+.slider{display:flex;align-items:center;gap:14px;flex:1;min-width:280px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 14px}
+.slider input{flex:1;accent-color:var(--acc)}
+#vv-wrap{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;margin:0 0 20px;height:min(72vh,700px)}
+#vv-wrap:fullscreen{height:100vh;padding:12px;background:var(--bg)}
+@media(max-width:900px){#vv-wrap{grid-template-columns:1fr;height:auto}#vv{height:62vh}#tree-box{max-height:50vh}}
+#vv{position:relative;min-height:0;background:radial-gradient(120% 90% at 50% 0%,#fff 0%,#eef1f7 60%,#e3e8f1 100%);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;box-shadow:var(--sh)}
+#tree-box{display:flex;flex-direction:column;min-height:0;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:14px 8px 8px 14px}
+#tree-box h2{margin:0 0 8px}
+#tree{overflow:auto;flex:1;font-size:13.5px;padding-right:6px}
+#tree details{margin-left:2px}#tree details details{margin-left:12px}
+#tree summary{cursor:pointer;padding:4px 6px;border-radius:7px;font-weight:600;list-style-position:inside}
+#tree summary:hover{background:var(--acc2)}
+#tree .leaf{display:flex;align-items:center;gap:7px;padding:4px 6px 4px 16px;border-radius:7px;cursor:pointer}
+#tree details details .leaf{padding-left:16px}
+#tree .leaf:hover{background:var(--acc2)}#tree .leaf.sel{background:#e0e7ff;box-shadow:inset 3px 0 0 var(--acc)}
+#tree .tid{font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--acc);white-space:nowrap}
+#tree .tn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tree .tq{color:var(--mut);font-size:12px}
+#tree .go{opacity:0;padding:0 4px;font-weight:700}#tree .leaf:hover .go,#tree .leaf.sel .go{opacity:1}
+#tree .dot{margin-right:0}
+#vv canvas{display:block;width:100%;height:100%;touch-action:none}
+#vv-load{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(255,255,255,.9);padding:8px 14px;border-radius:10px;color:var(--mut)}
+#vv-tip{position:absolute;z-index:3;max-width:320px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 12px;box-shadow:var(--sh);font-size:14px}
+#vv-legend{position:absolute;left:14px;bottom:12px;display:flex;gap:12px;flex-wrap:wrap;background:rgba(255,255,255,.88);padding:6px 12px;border-radius:9px;font-size:13px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:0}
+.d-changed{background:#f59e0b}.d-added{background:#16a34a}.d-removed{background:#dc2626}.d-same{background:#cbd5e1}
+#vv-cmp select{font:inherit;padding:5px 8px;border-radius:8px;border:1px solid var(--line)}
+.histlink{display:flex;align-items:center;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 20px;margin:0 0 20px;color:var(--fg);box-shadow:var(--sh)}
+.histlink:hover{text-decoration:none;border-color:#c7d2fe}.histlink span{color:var(--mut)}.histlink i{margin-left:auto;font-style:normal;color:var(--acc);font-size:20px}
+"""
+
+
+def _scene_data(project: Project, out: Path, disp, parts: dict, roots: list[str],
+                asm_names: dict[str, str]) -> dict[str, Any] | None:
+    """Данные просмотрщика (static/viewer.js): места деталей, ревизии сейчас и в каждой версии."""
+    from .history import placements, versions
+
+    pls = []
+    for pl in placements(project, roots):
+        part = parts.get(pl["p"])
+        if part is None:
+            continue
+        if part.vendor and (not (out / pl["p"] / "model.glb").exists()
+                            or (pl["p"] in disp.from_catalog and not pl["loc"])):
+            continue
+        pls.append({k: pl[k] for k in ("p", "pin", "m", "name", "a")})
+    if not pls:
+        return None
+    used = {pl["p"] for pl in pls}
+    current = {}
+    for p in used:
+        if parts[p].vendor:
+            continue
+        latest = project.latest(p, suffix=None)
+        if latest and (out / p / f"{latest.rev}.glb").exists():
+            current[p] = str(latest.rev)
+        elif (out / p / "work.glb").exists():
+            current[p] = "work"
+    vs = versions(project)
+    # ревизия без своего GLB (сайт собран без 3D) не покажется — убираем, чтобы деталь не «пропадала» молча
+    for v in vs:
+        v["revs"] = {p: r for p, r in v["revs"].items() if (out / p / f"{r}.glb").exists()}
+    return {"nodes": {n: project.nodes.get(n, "") for n in sorted({parts[p].pn.node for p in used})},
+            "parts": {p: {"name": parts[p].name, "node": parts[p].pn.node, "vendor": parts[p].vendor} for p in used},
+            "assemblies": asm_names, "placements": pls, "current": current, "versions": vs}
+
+
+def _viewer3d(data: dict[str, Any], page: str) -> tuple[str, str]:
+    """Блок 3D с деревом элементов и (на странице истории) выбором версий: (html, head)."""
+    hist = page == "history"
+    nodes = "".join(f"<button data-node='{_e(n)}'>{_e(n)} · {_e(t)}</button>" for n, t in data["nodes"].items())
+    html_ = (f"<div class=vbar><div class=seg><button data-node=''>Весь проект</button>{nodes}</div></div>"
+             + ("<div class=vbar><div class=slider><span id=vv-vlabel></span>"
+                "<input id=vv-v type=range min=1 step=1></div>"
+                "<div class=seg><button data-mode=version>Версия</button>"
+                "<button data-mode=diff>Что изменилось</button></div>"
+                "<label id=vv-cmp>сравнить с <select id=vv-base></select></label></div>" if hist else "")
+             + "<div id=vv-wrap><div id=vv><div id=vv-load>Загружаю модели…</div><div id=vv-tip hidden></div>"
+             "<button class=fs id=vv-fs title='На весь экран'>⤢</button>"
+             + ("<div id=vv-legend><span><i class='dot d-changed'></i>изменена</span><span><i class='dot d-added'>"
+                "</i>добавлена</span><span><i class='dot d-removed'></i>снята</span><span><i class='dot d-same'></i>"
+                "без изменений</span></div>" if hist else "")
+             + "</div><aside id=tree-box><h2>Состав</h2><div id=tree></div></aside></div>"
+             + "<script type=module src='_cadv/viewer.js'></script>")
+    head = ("<script type=importmap>{\"imports\":{\"three\":\"./_cadv/three/three.module.min.js\"}}</script>"
+            f"<style>{VIEWER_CSS}</style><script type=application/json id=cadv-data>"
+            + json.dumps({**data, "page": page}, ensure_ascii=False).replace("</", "<\\/") + "</script>")
+    return html_, head
+
+
+def _versions_page(project: Project, out: Path, data: dict[str, Any]) -> bool:
+    """versions.html: изделие и узлы в каждой версии, сравнение двух версий. False — истории нет."""
+    vs = data["versions"]
+    if not vs:
+        return False
+    view, head = _viewer3d(data, "history")
+    body = (f"<div class=head><div><h1>История изделия</h1><p class=sub>{len(vs)} верс"
+            f"{'ия' if len(vs) == 1 else 'ии' if len(vs) < 5 else 'ий'} · версия — выпуски деталей за один заход, "
+            "детали стоят на сегодняшних местах сборки</p></div></div>" + view
+            + "<section class=card id=vv-changes></section>")
+    (out / "versions.html").write_text(_page("История изделия", body, 0, head), "utf-8")
+    return True
+
+
 def build_site(project: Project, out: Path | str = "site", build: bool = True,
                models: bool = True) -> dict[str, Any]:
     """Собрать сайт в out. build=False — не пересобирать детали (статус по манифестам)."""
@@ -408,8 +517,8 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
     _ORG = vu.split("/p/")[0] + "/" if "/p/" in vu else ""
     disp = DisplayCache(project)
     # model-viewer лежит рядом с сайтом: с CDN Google 3D у части посетителей не открывалась
-    (out / "_cadv").mkdir(exist_ok=True)
-    shutil.copy2(Path(__file__).parent / "static" / "model-viewer.min.js", out / "_cadv" / "model-viewer.min.js")
+    shutil.copytree(Path(__file__).parent / "static", out / "_cadv", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__"))
     st = status(project, build=build)
     branches = branches_meta(project)
     parts = project.parts()
@@ -581,18 +690,11 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
         summary["assemblies"][key] = ast.to_json()
 
     # ---- главная: 3D проекта целиком и по узлам, все детали одной таблицей --
-    hero = []
     roots = [k for k in _root_assemblies(project) if k in comps]
-    if models and roots:
-        from build123d import Compound
-        whole = comps[roots[0]] if len(roots) == 1 else Compound(children=[comps[k] for k in roots])
-        src = _glb(whole, out / "project.glb")
-        if src:
-            hero.append(("весь проект", src))
-        for node, shapes in sorted(_part_nodes(whole).items()):
-            src = _glb(Compound(children=shapes), out / f"node-{node}.glb")
-            if src:
-                hero.append((f"{node} · {project.nodes.get(node, '')}", src))
+    scene = _scene_data(project, out, disp, parts, roots, {k: a.name for k, a in st["assemblies"].items()}) \
+        if models and roots else None
+    has_history = bool(scene) and _versions_page(project, out, scene)
+    hero, hero_head = _viewer3d(scene, "index") if scene else ("", "")
     tiles: dict[str, list[str]] = {}
     made = vend = 0
     for pid in sorted(parts, key=lambda x: (parts[x].pn.node, parts[x].vendor, x)):
@@ -625,11 +727,13 @@ def build_site(project: Project, out: Path | str = "site", build: bool = True,
     body = (f"<div class=head><div><h1>{_e(project.name)}</h1>"
             f"<p class=sub>{_e(project.code)} · ветка {_e(st['branch'])} · обновлено "
             f"{_e(summary['generated'][:16].replace('T', ' '))} UTC</p></div></div>"
-            + (f"<div id=model>{_viewer(hero, 'вращайте мышью или пальцем', big=True)}</div>" if hero else "")
+            + (f"<div id=model>{hero}</div>" if hero else "")
+            + ("<a class=histlink href='versions.html'><b>История изделия</b><span>как менялись изделие и узлы от "
+               "версии к версии: что изменилось, добавилось и снято</span><i>→</i></a>" if has_history else "")
             + stats
             + _card("Детали", groups, "parts")
             + (_card("Сборки", _table(["сборка", "позиций", "состояние"], asm_rows), "asm") if asm_rows else ""))
-    (out / "index.html").write_text(_page(project.name, body + SWITCH_JS, 0), "utf-8")
+    (out / "index.html").write_text(_page(project.name, body + SWITCH_JS, 0, hero_head), "utf-8")
     pages += 1
     from .ops import to_jsonable
     (out / "status.json").write_text(json.dumps(to_jsonable(summary), ensure_ascii=False, indent=2), "utf-8")
