@@ -44,7 +44,9 @@ if ! command -v git >/dev/null 2>&1; then
 fi
 
 # 2. Исходники
-if [ -d "$DIR/.git" ]; then
+if [ -n "${CADV_INSTALL_FRESH:-}" ]; then
+  :  # код уже обновлён запустившей нас копией
+elif [ -d "$DIR/.git" ]; then
   say "Обновляю $DIR…"
   git -C "$DIR" fetch -q origin "$BRANCH" && git -C "$DIR" checkout -q -f -B "$BRANCH" FETCH_HEAD
 else
