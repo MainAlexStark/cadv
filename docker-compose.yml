@@ -1,5 +1,9 @@
-# Сервер компании: `docker compose up -d`, потом откройте https://ВАШ_ДОМЕН и создайте администратора.
-# Домен берётся из файла .env (CADV_DOMAIN=cad.example.ru) — его пишет deploy/install.sh.
+# Сервер компании. Обычно его ставит deploy/install.sh — он же пишет .env:
+#   CADV_DOMAIN=cad.example.ru
+#   COMPOSE_PROFILES=caddy          свой HTTPS на 80/443; без него — за вашим прокси:
+#   COMPOSE_FILE=docker-compose.yml:deploy/compose.port.yml     cadv на 127.0.0.1:${CADV_HTTP_PORT:-8100}
+#   COMPOSE_FILE=docker-compose.yml:deploy/compose.shared.yml   в сети mcp-network общего Caddy (имя cadv-server)
+# Затем: docker compose up -d, откройте https://ВАШ_ДОМЕН и создайте администратора.
 services:
   cadv:
     build: .
@@ -14,6 +18,7 @@ services:
 
   caddy:
     image: caddy:2
+    profiles: [caddy]
     restart: unless-stopped
     depends_on: [cadv]
     ports: ["80:80", "443:443"]

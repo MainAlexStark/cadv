@@ -1,0 +1,5 @@
+# cadv за вашим веб-сервером (nginx, Apache, свой Caddy): только на 127.0.0.1, HTTPS делает он.
+services:
+  cadv:
+    ports:
+      - "127.0.0.1:${CADV_HTTP_PORT:-8100}:8000"

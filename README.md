@@ -27,7 +27,10 @@ curl -fsSL https://raw.githubusercontent.com/MainAlexStark/cadv/master/deploy/in
 | откройте адрес → создайте администратора и назовите компанию | первый вход |
 | «Управление → Сотрудники → Добавить» | ссылка-приглашение, человек сам задаёт пароль |
 
-Уже есть Docker: `git clone https://github.com/MainAlexStark/cadv && cd cadv && echo CADV_DOMAIN=cad.контора.ru > .env && docker compose up -d`.
+Порты 80/443 уже заняты (nginx, общий Caddy, другие сайты) — установщик это видит и встаёт рядом, не трогая соседей:
+к общему Caddy добавляет свой блок, а для nginx запускает cadv на `127.0.0.1:8100` и печатает готовый блок `server { … }`.
+
+Уже есть Docker: `git clone https://github.com/MainAlexStark/cadv && cd cadv && printf 'CADV_DOMAIN=cad.контора.ru\nCOMPOSE_PROFILES=caddy\n' > .env && docker compose up -d`.
 Обновить: `sudo sh /opt/cadv/deploy/install.sh update`.
 
 ## Поставить программу сотруднику

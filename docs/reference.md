@@ -159,7 +159,15 @@ plunge: 100, rpm: 12000, safe_z: 3, tool_angle: 60, depth: 0.25}`.
 ## Сервер
 
 `deploy/install.sh` ставит Docker и запускает `docker compose` из корня репозитория: контейнер `cadv`
-(сайт, git, выгрузка моделей) и `caddy` (HTTPS). Домен — в `/opt/cadv/.env` (`CADV_DOMAIN=…`).
+(сайт, git, выгрузка моделей) и, если порты 80/443 свободны, `caddy` (HTTPS). Настройки — в `/opt/cadv/.env`.
+
+| `CADV_PROXY` | Когда выбирается | Что делает установщик |
+|---|---|---|
+| `caddy` | 80/443 свободны | свой Caddy с сертификатом Let's Encrypt (`COMPOSE_PROFILES=caddy`) |
+| `shared` | есть общий Caddy MCP-серверов (`/opt/infrastructure/Caddyfile`, контейнер `caddy`) | блок `# >>> cadv` в его Caddyfile (прежний `cadv-viewer` заменяется), cadv в сети `mcp-network` под именем `cadv-server` |
+| `port` | 80/443 заняты чем-то другим (nginx, Apache) | cadv на `127.0.0.1:8100` (`CADV_HTTP_PORT`), печатает блок для nginx и Caddy |
+
+Выбрать вручную: `curl … | sudo CADV_PROXY=port CADV_HTTP_PORT=8200 sh`.
 
 | Где | Что |
 |---|---|
