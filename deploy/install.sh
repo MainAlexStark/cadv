@@ -11,6 +11,9 @@
 # Принудительно: ... | sudo CADV_PROXY=port CADV_HTTP_PORT=8100 sh
 set -eu
 
+# Всё внутри main: sh читает файл целиком до запуска, и git, обновляя этот же файл, не сломает выполнение.
+main() {
+
 REPO="${CADV_REPO:-https://github.com/MainAlexStark/cadv}"
 BRANCH="${CADV_BRANCH:-master}"
 DIR="${CADV_DIR:-/opt/cadv}"
@@ -41,7 +44,9 @@ if ! command -v git >/dev/null 2>&1; then
 fi
 
 # 2. Исходники
-if [ -d "$DIR/.git" ]; then
+if [ -n "${CADV_INSTALL_FRESH:-}" ]; then
+  :  # код уже обновлён запустившей нас копией
+elif [ -d "$DIR/.git" ]; then
   say "Обновляю $DIR…"
   git -C "$DIR" fetch -q origin "$BRANCH" && git -C "$DIR" checkout -q -f -B "$BRANCH" FETCH_HEAD
 else
@@ -49,6 +54,13 @@ else
   git clone -q --depth 1 -b "$BRANCH" "$REPO" "$DIR"
 fi
 cd "$DIR"
+
+# Дальше — свежая версия установщика из только что обновлённого кода (а не та, что была запущена)
+if [ -z "${CADV_INSTALL_FRESH:-}" ]; then
+  fresh=$(mktemp)
+  cp "$DIR/deploy/install.sh" "$fresh"
+  CADV_INSTALL_FRESH=1 CADV_DOMAIN="$ARG_DOMAIN" CADV_PROXY="$ARG_PROXY" CADV_HTTP_PORT="$ARG_PORT" exec sh "$fresh" "$@"
+fi
 
 CADV_DOMAIN=""; CADV_PROXY=""; CADV_HTTP_PORT=""
 [ -f .env ] && . ./.env 2>/dev/null || true
@@ -242,3 +254,6 @@ if [ "$PROXY" = port ]; then
     }
 EOF
 fi
+}
+
+main "$@"
