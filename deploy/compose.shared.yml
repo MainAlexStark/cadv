@@ -1,0 +1,11 @@
+# cadv за общим Caddy сервера (как MCP-серверы): Caddy ходит к нему по имени cadv-server:8000.
+services:
+  cadv:
+    networks:
+      default: {}
+      mcp-network:
+        aliases: [cadv-server]
+
+networks:
+  mcp-network:
+    external: true

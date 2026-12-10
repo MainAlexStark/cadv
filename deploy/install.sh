@@ -3,16 +3,30 @@
 #   curl -fsSL https://raw.githubusercontent.com/MainAlexStark/cadv/master/deploy/install.sh | sudo sh
 # Свой домен:   ... | sudo CADV_DOMAIN=cad.example.ru sh
 # Обновить:     sudo sh /opt/cadv/deploy/install.sh update
+#
+# Порты 80/443 установщик выбирает сам:
+#   свободны                          → свой Caddy с HTTPS (CADV_PROXY=caddy)
+#   общий Caddy MCP-серверов          → блок в /opt/infrastructure/Caddyfile, сеть mcp-network (CADV_PROXY=shared)
+#   заняты другим (nginx, Apache…)    → cadv на 127.0.0.1:8100 и готовый блок для вашего прокси (CADV_PROXY=port)
+# Принудительно: ... | sudo CADV_PROXY=port CADV_HTTP_PORT=8100 sh
 set -eu
 
 REPO="${CADV_REPO:-https://github.com/MainAlexStark/cadv}"
 BRANCH="${CADV_BRANCH:-master}"
 DIR="${CADV_DIR:-/opt/cadv}"
+INFRA="${CADV_INFRA:-/opt/infrastructure}"
+OLD="${CADV_OLD_REPOS:-/var/lib/cadv/repos}"
 
 say() { printf '\033[1;34m▸\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m! %s\033[0m\n' "$*"; }
 die() { printf '\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" = 0 ] || die "Запустите от root: curl -fsSL … | sudo sh"
+
+# Что задали окружением — главнее сохранённого в .env
+ARG_DOMAIN="${CADV_DOMAIN:-}"
+ARG_PROXY="${CADV_PROXY:-}"
+ARG_PORT="${CADV_HTTP_PORT:-}"
 
 # 1. Docker и git
 if ! command -v docker >/dev/null 2>&1; then
@@ -36,9 +50,19 @@ else
 fi
 cd "$DIR"
 
-# 3. Домен: из переменной, из прошлой установки, спросить или <ip>.sslip.io
+CADV_DOMAIN=""; CADV_PROXY=""; CADV_HTTP_PORT=""
 [ -f .env ] && . ./.env 2>/dev/null || true
-DOMAIN="${CADV_DOMAIN:-}"
+
+# Домен прежнего просмотрщика cadv (он уже выгравирован в QR на деталях) — из общего Caddyfile
+old_domain() {
+  [ -f "$INFRA/Caddyfile" ] || return 0
+  awk '$0 == "# >>> cadv-viewer" { f = 1; next } f && /\{[ \t]*$/ { sub(/[ \t]*\{.*/, ""); print; exit }' "$INFRA/Caddyfile"
+}
+
+# 3. Домен: окружение → прежний просмотрщик → прошлая установка → спросить → <ip>.sslip.io
+DOMAIN="$ARG_DOMAIN"
+[ -n "$DOMAIN" ] || DOMAIN="$(old_domain)"
+[ -n "$DOMAIN" ] || DOMAIN="$CADV_DOMAIN"
 if [ -z "$DOMAIN" ]; then
   IP=$(curl -fsS4 --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
   DEF="$(echo "$IP" | tr . -).sslip.io"
@@ -49,12 +73,66 @@ if [ -z "$DOMAIN" ]; then
   DOMAIN="${DOMAIN:-$DEF}"
 fi
 DOMAIN=$(echo "$DOMAIN" | sed -e 's#^https\?://##' -e 's#/.*##')
-printf 'CADV_DOMAIN=%s\n' "$DOMAIN" > .env
 
-# 4. Запуск. Старый просмотрщик cadv (viewer/, до 0.6) занимает порты 80/443 — останавливаем, данные не трогаем.
-if docker ps --format '{{.Names}}' | grep -q '^cadv-viewer'; then
-  say "Останавливаю старый просмотрщик cadv (его хранилища перенесу)…"
-  docker compose -p cadv-viewer down >/dev/null 2>&1 || docker rm -f cadv-viewer cadv-auth >/dev/null 2>&1 || true
+# 4. Кто держит порты 80/443
+port_busy() {
+  if command -v ss >/dev/null 2>&1; then
+    ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+  else
+    hex=$(printf '%04X' "$1")
+    cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v p=":$hex" '$4 == "0A" && substr($2, length($2) - 4) == p { f = 1 } END { exit !f }'
+  fi
+}
+port_owner() {
+  docker ps --format '{{.Names}} {{.Ports}}' | grep -E "(0\.0\.0\.0|\[::\]|:::):$1->" | awk '{print "контейнер " $1}' | head -1
+  if command -v ss >/dev/null 2>&1; then
+    ss -Hltnp "sport = :$1" 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/процесс \1/p' | head -1
+  fi
+}
+shared_caddy() {
+  [ -f "$INFRA/Caddyfile" ] && docker ps --format '{{.Names}}' | grep -qx caddy
+}
+OURS="cadv-caddy-1"
+
+PROXY="${ARG_PROXY:-$CADV_PROXY}"
+if [ -z "$PROXY" ]; then
+  if shared_caddy; then
+    PROXY=shared
+  elif { port_busy 80 || port_busy 443; } && ! docker ps --format '{{.Names}}' | grep -qx "$OURS"; then
+    PROXY=port
+  else
+    PROXY=caddy
+  fi
+fi
+HTTP_PORT="${ARG_PORT:-${CADV_HTTP_PORT:-8100}}"
+
+case "$PROXY" in
+  caddy)  FILES="docker-compose.yml";                              PROFILES="caddy" ;;
+  shared) FILES="docker-compose.yml:deploy/compose.shared.yml";    PROFILES="" ;;
+  port)   FILES="docker-compose.yml:deploy/compose.port.yml";      PROFILES="" ;;
+  *) die "CADV_PROXY: caddy, shared или port" ;;
+esac
+cat > .env <<EOF
+CADV_DOMAIN=$DOMAIN
+CADV_PROXY=$PROXY
+CADV_HTTP_PORT=$HTTP_PORT
+COMPOSE_FILE=$FILES
+COMPOSE_PROFILES=$PROFILES
+EOF
+
+case "$PROXY" in
+  caddy)  say "Порты 80/443 свободны — ставлю свой HTTPS (Caddy)" ;;
+  shared) say "На сервере общий Caddy ($INFRA) — подключаю cadv к нему, соседние сайты не трогаю" ;;
+  port)   warn "Порт 80/443 занят: $(port_owner 80) $(port_owner 443)"
+          say "cadv будет на 127.0.0.1:$HTTP_PORT, HTTPS — через ваш веб-сервер (блок покажу в конце)" ;;
+esac
+
+# 5. Запуск
+if [ "$PROXY" = shared ]; then
+  docker network inspect mcp-network >/dev/null 2>&1 || docker network create mcp-network >/dev/null
+fi
+if [ "$PROXY" != caddy ]; then
+  docker rm -f "$OURS" >/dev/null 2>&1 || true
 fi
 say "Собираю и запускаю (первый раз — несколько минут)…"
 docker compose up -d --build --remove-orphans
@@ -66,17 +144,56 @@ until docker compose exec -T cadv python -c "import urllib.request;urllib.reques
   sleep 2
 done
 
-# 5. Хранилища старого просмотрщика → проекты нового сервера (со всей историей)
-OLD="${CADV_OLD_REPOS:-/var/lib/cadv/repos}"
+# 6. Общий Caddy: блок «cadv» вместо прежнего «cadv-viewer» (тот же домен; старые поддомены проектов → /p/<код>/)
+if [ "$PROXY" = shared ]; then
+  tmp=$(mktemp)
+  awk '$0 == "# >>> cadv" || $0 == "# >>> cadv-viewer" { skip = 1 }
+       skip != 1 { print }
+       $0 == "# <<< cadv" || $0 == "# <<< cadv-viewer" { skip = 0 }' "$INFRA/Caddyfile" > "$tmp"
+  {
+    echo "# >>> cadv"
+    echo "$DOMAIN {"
+    echo "    reverse_proxy cadv-server:8000 {"
+    echo "        flush_interval -1"
+    echo "        transport http {"
+    echo "            response_header_timeout 6m"
+    echo "        }"
+    echo "    }"
+    echo "}"
+    if [ -d "$OLD" ]; then
+      for r in "$OLD"/*.git; do
+        [ -d "$r" ] || continue
+        code=$(basename "$r" .git)
+        echo "$code.$DOMAIN {"
+        echo "    redir https://$DOMAIN/p/$code{uri} permanent"
+        echo "}"
+      done
+    fi
+    echo "# <<< cadv"
+  } >> "$tmp"
+  cp "$INFRA/Caddyfile" "$INFRA/Caddyfile.bak-cadv"
+  cat "$tmp" > "$INFRA/Caddyfile"; rm -f "$tmp"
+  if ! docker exec caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
+    cat "$INFRA/Caddyfile.bak-cadv" > "$INFRA/Caddyfile"
+    docker exec caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || true
+    die "Общий Caddy не принял блок cadv — вернул прежний Caddyfile. Проверка: docker exec caddy caddy validate --config /etc/caddy/Caddyfile"
+  fi
+fi
+
+# 7. Прежний просмотрщик cadv (viewer/, до 0.6): останавливаем, его хранилища переносим со всей историей
+if docker ps -a --format '{{.Names}}' | grep -qE '^cadv-(viewer|auth)$'; then
+  say "Останавливаю прежний просмотрщик cadv…"
+  docker rm -f cadv-viewer cadv-auth >/dev/null 2>&1 || true
+fi
 if [ -d "$OLD" ]; then
   for r in "$OLD"/*.git; do
     [ -d "$r" ] || continue
     slug=$(basename "$r" .git)
-    docker compose exec -T cadv test -d "/data/repos/$slug.git" && continue
+    if docker compose exec -T cadv test -d "/data/repos/$slug.git"; then continue; fi
     say "Переношу проект $slug со всей историей…"
     docker compose cp "$r" "cadv:/data/import-$slug.git" >/dev/null \
-      && docker compose exec -T cadv cadv server-import "/data/import-$slug.git" "$slug" \
-      ; docker compose exec -T cadv rm -rf "/data/import-$slug.git"
+      && docker compose exec -T cadv cadv server-import "/data/import-$slug.git" "$slug" || warn "Проект $slug не перенёсся"
+    docker compose exec -T cadv rm -rf "/data/import-$slug.git" || true
   done
 fi
 
@@ -90,5 +207,32 @@ cat <<EOF
   Обновить:  sudo sh $DIR/deploy/install.sh update
   Логи:      cd $DIR && docker compose logs -f cadv
   Данные:    том docker «cadv_cadv-data» (резервная копия: docker compose exec cadv tar c /data > cadv-backup.tar)
-
 EOF
+
+if [ "$PROXY" = port ]; then
+  cat <<EOF
+
+  ! Сайт пока открыт только на этом сервере: 127.0.0.1:$HTTP_PORT.
+    Добавьте блок в ваш веб-сервер (сертификат для nginx: certbot --nginx -d $DOMAIN):
+
+    # nginx
+    server {
+        server_name $DOMAIN;
+        client_max_body_size 0;
+        location / {
+            proxy_pass http://127.0.0.1:$HTTP_PORT;
+            proxy_set_header Host \$host;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto \$scheme;
+            proxy_buffering off;
+            proxy_request_buffering off;
+            proxy_read_timeout 600s;
+        }
+    }
+
+    # Caddy
+    $DOMAIN {
+        reverse_proxy 127.0.0.1:$HTTP_PORT
+    }
+EOF
+fi
