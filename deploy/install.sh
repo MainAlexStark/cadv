@@ -88,6 +88,7 @@ port_owner() {
   if command -v ss >/dev/null 2>&1; then
     ss -Hltnp "sport = :$1" 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/процесс \1/p' | head -1
   fi
+  return 0
 }
 shared_caddy() {
   [ -f "$INFRA/Caddyfile" ] && docker ps --format '{{.Names}}' | grep -qx caddy
@@ -123,7 +124,12 @@ EOF
 case "$PROXY" in
   caddy)  say "Порты 80/443 свободны — ставлю свой HTTPS (Caddy)" ;;
   shared) say "На сервере общий Caddy ($INFRA) — подключаю cadv к нему, соседние сайты не трогаю" ;;
-  port)   warn "Порт 80/443 занят: $(port_owner 80) $(port_owner 443)"
+  port)   owner="$(port_owner 80) $(port_owner 443)"
+          owner=$(echo "$owner" | sed 's/^ *//; s/ *$//')
+          warn "Порты 80/443 заняты: ${owner:-другой программой}" ;;
+esac
+case "$PROXY" in
+  port)
           say "cadv будет на 127.0.0.1:$HTTP_PORT, HTTPS — через ваш веб-сервер (блок покажу в конце)" ;;
 esac
 
