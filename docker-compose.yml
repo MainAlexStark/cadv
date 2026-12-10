@@ -1,0 +1,28 @@
+# Сервер компании: `docker compose up -d`, потом откройте https://ВАШ_ДОМЕН и создайте администратора.
+# Домен берётся из файла .env (CADV_DOMAIN=cad.example.ru) — его пишет deploy/install.sh.
+services:
+  cadv:
+    build: .
+    image: cadv-server
+    restart: unless-stopped
+    environment:
+      CADV_URL: https://${CADV_DOMAIN:?укажите CADV_DOMAIN в .env}
+      CADV_SECURE_COOKIE: "1"
+      CADV_BUILD_WORKERS: ${CADV_BUILD_WORKERS:-1}
+    volumes:
+      - cadv-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [cadv]
+    ports: ["80:80", "443:443"]
+    environment:
+      CADV_DOMAIN: ${CADV_DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  cadv-data:
+  caddy-data:

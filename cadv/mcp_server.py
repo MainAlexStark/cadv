@@ -81,11 +81,6 @@ def make_tools(root: Path) -> dict[str, Any]:
         """ИЗМЕНЯЕТ репозиторий: вносит замер интерфейса покупной (HM12.axis_height) и показывает устаревшие."""
         return _clip(ops.measure(proj(), ref, value))
 
-    def site_build(out: str = "site", build: bool = False) -> str:
-        """Собирает статический веб-просмотрщик ревизий (страницы, 3D, плашка «устарела»)."""
-        from .site import build_site
-        return _clip(build_site(proj(), Path(out), build=build))
-
     def project_init(code: str, name: str, nodes: dict[str, str]) -> str:
         """ИЗМЕНЯЕТ папку: создаёт проект cadv в папке запуска сервера (project.yaml, git).
         code — 2–4 латинские буквы (SLD); nodes — узлы изделия: {"R": "Рельс", "E": "Торцы"}."""
@@ -145,61 +140,67 @@ def make_tools(root: Path) -> dict[str, Any]:
                 out.append({"server": sent})
         return _clip(out)
 
-    def project_remote(url: str, viewer_url: str | None = None) -> str:
-        """ИЗМЕНЯЕТ репозиторий: подключить проект к серверу пользователя. url — git-remote вида
-        ssh://user@cad.example.com/opt/cadv/viewer/repos/frz.git, viewer_url — https://frz.cad.example.com
-        (обе строки печатает `./deploy.sh new-project КОД` на VPS). Задаёт origin, пишет viewer_url
-        в project.yaml и отправляет все ветки и теги; сайт проекта сервер собирает сам."""
-        return ops.set_remote(proj(), url, viewer_url)
-
-    def server_connect(host: str, domain: str | None = None) -> str:
-        """ИЗМЕНЯЕТ репозиторий и сервер: подключить проект к своему VPS одним действием.
-        host — как пользователь заходит по ssh (root@1.2.3.4 или просто IP). Если на сервере
-        ещё нет cadv, он ставится сам (Docker, HTTPS, просмотрщик; 5–10 минут), без domain адрес
-        будет <ip>.sslip.io — DNS не нужен. Дальше: репозиторий проекта на сервере, origin,
-        viewer_url, отправка; после этого каждый выпуск сам уходит на сервер и обновляет сайт.
-        Если сервер не пускает по ключу — ответ скажет, какую одну команду выполнить в терминале."""
-        return ops.server_connect(proj(), host, domain)
-
-    def user_invite(name: str, admin: bool = False) -> str:
-        """ИЗМЕНЯЕТ сервер: пригласить человека на сайт организации («добавь Ивана на сайт»).
-        Возвращает ссылку-приглашение на 7 дней — по ней человек сам задаёт пароль; передайте её
-        пользователю. admin=True — сможет сам приглашать людей (страница /admin на сайте)."""
-        return ops.user_invite(proj(), name, admin)
-
-    def users_list() -> str:
-        """Кто есть на сайте организации (имена, кто администратор)."""
-        return _clip(ops.users_list(proj()))
-
-    def project_push() -> str:
-        """Отправить ветки и теги на сервер проекта (после выпуска это делается само).
-        Нужен, если прошлая отправка не удалась или изменения были без выпуска."""
-        return ops.sync(proj())
+    def part_link(part: str, rev: str | None = None) -> str:
+        """Ссылка на деталь на сайте компании (3D, STEP, история) — давайте её человеку, когда он хочет посмотреть."""
+        from .ops import qr_target
+        pr = proj()
+        p = pr.part(part)
+        if not rev and not p.vendor:
+            latest = pr.latest(p.id)
+            rev = str(latest.rev) if latest else "work"
+        url = qr_target(pr, p.id, rev or "work")
+        return url or "Проект не связан с сервером компании: откройте его в программе cadv и нажмите «На сервер»"
 
     def assembly_export(assembly: str, travel: dict[str, float] | None = None) -> str:
         """STEP сборки (build/assemblies/<имя>.step): дерево, цвета, номера; travel — положение ходов {"x": 100}."""
         from .build import export_assembly
         return _clip({"step": str(export_assembly(proj(), assembly, travel))})
 
-    def viewer_link(part: str, rev: str | None = None) -> str:
-        """Ссылка на страницу детали/ревизии в веб-просмотрщике (3D, история, что изменилось, файлы, QR) —
-        давайте её человеку, когда он хочет посмотреть деталь глазами."""
-        pr = proj()
-        p = pr.part(part)
-        base = pr.config.get("viewer_url")
-        if not rev and not p.vendor:
-            latest = pr.latest(p.id)
-            rev = str(latest.rev) if latest else None
-        page = f"{p.id}/{rev}.html" if rev else f"{p.id}/index.html"
-        if base:
-            return f"{str(base).rstrip('/')}/{page}"
-        return (f"viewer_url не задан: локально — {pr.root / 'site' / page} после site_build; "
-                "чтобы была ссылка для телефона и QR — разверните viewer/deploy.sh и задайте viewer_url")
+    def team_status() -> str:
+        """Состояние проекта для команды: ветка, несохранённые файлы, расхождение с сервером компании."""
+        from .vcs import Repo
+        r = Repo(proj().root)
+        st = r.status()
+        return _clip({k: st[k] for k in ("branch", "upstream", "ahead", "behind", "files", "merging", "conflicts",
+                                         "autosaves")})
 
-    def site_publish(build: bool = False) -> str:
-        """ИЗМЕНЯЕТ сервер просмотрщика: собирает сайт и заливает на VPS (viewer_publish в project.yaml)."""
-        from .site import publish
-        return _clip(publish(proj(), build=build))
+    def version_save(message: str, push: bool = True) -> str:
+        """ИЗМЕНЯЕТ репозиторий: сохранить все изменения версией с описанием и (push) отправить на сервер компании."""
+        from .vcs import Repo
+        r = Repo(proj().root)
+        sha = r.save(message)
+        res = {"sha": sha}
+        if push and r.remote_url():
+            res.update(r.sync())
+        return _clip(res)
+
+    def team_sync() -> str:
+        """ИЗМЕНЯЕТ репозиторий: получить изменения коллег и отправить свои (текущая ветка)."""
+        from .vcs import Repo
+        return _clip(Repo(proj().root).sync())
+
+    def branches_list() -> str:
+        """Ветки проекта: последняя версия, автор, на сколько впереди/позади основной, отправлена ли."""
+        from .vcs import Repo
+        return _clip(Repo(proj().root).branches())
+
+    def branch_switch(name: str, create: bool = False) -> str:
+        """ИЗМЕНЯЕТ рабочую папку: перейти в ветку (create=True — создать от текущей версии).
+        Несохранённые правки остаются в прежней ветке и вернутся, когда в неё вернутся."""
+        from .vcs import Repo
+        r = Repo(proj().root)
+        return _clip(r.create_branch(name) if create else r.switch(name))
+
+    def history(limit: int = 30) -> str:
+        """Последние версии всех веток: кто, когда, что, родители (дерево истории)."""
+        from .vcs import Repo
+        g = Repo(proj().root).graph(limit=limit)
+        return _clip([{k: c[k] for k in ("sha", "parents", "author", "ts", "subject", "refs")} for c in g["commits"]])
+
+    def version_restore(sha: str) -> str:
+        """ИЗМЕНЯЕТ репозиторий: откатить проект к версии sha — новой версией, история не теряется."""
+        from .vcs import Repo
+        return _clip({"sha": Repo(proj().root).restore_version(sha)})
 
     def mark(part: str, rev: str, status: str | None = None, ordered: int | None = None,
              made: int | None = None, installed: int | None = None, removed: int | None = None) -> str:
@@ -213,9 +214,10 @@ def make_tools(root: Path) -> dict[str, Any]:
         return _clip(ops.merge(proj(), name))
 
     return {f.__name__: f for f in (
-        parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check, viewer_link,
+        parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check,
         project_init, part_new, vendor_new, part_write, release, release_all, measure, mark,
-        branch_create, branch_merge, assembly_export, site_build, site_publish, server_connect, project_remote, project_push, user_invite, users_list)}
+        branch_create, branch_merge, assembly_export, team_status, version_save, team_sync, branches_list,
+        branch_switch, history, version_restore, part_link)}
 
 
 def serve(root: Path) -> None:

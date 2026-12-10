@@ -246,60 +246,14 @@ def cmd_merge(a, p):
         print("✓ после слияния всё собирается, проверка пройдена")
 
 
-def cmd_site(a, p):
-    from .site import build_site
-    res = build_site(p, Path(a.out), build=not a.no_build, models=not a.no_models)
-    if a.json:
-        return _print_json(res)
-    print(f"Сайт: {res['out']}/index.html — {res['pages']} страниц, деталей {res['parts']}, сборок {res['assemblies']}")
-
-
-def cmd_publish(a, p):
-    import subprocess
-
-    from .site import publish
-    try:
-        res = publish(p, a.to, build=not a.no_build)
-    except ValueError as e:
-        raise SystemExit(f"cadv: {e}")
-    except subprocess.CalledProcessError as e:
-        raise SystemExit(f"cadv: заливка не удалась ({' '.join(map(str, e.cmd[:2]))}…): проверьте ssh-доступ к VPS")
-    if a.json:
-        return _print_json(res)
-    print(f"Залито {res['pages']} страниц → {res['published']}" + (f"\n  {res['url']}/" if res.get("url") else ""))
-
-
-def cmd_push(a, p):
-    from .ops import sync
-    print(sync(p))
-
-
-def cmd_connect(a, p):
-    from .ops import server_connect
-    print(server_connect(p, a.host, a.domain))
-
-
-def cmd_user(a, p):
-    from .ops import user_invite, users_list
-    if a.name:
-        print(user_invite(p, a.name, a.admin))
-    else:
-        for u in users_list(p):
-            print(u["name"] + ("  (администратор)" if u["admin"] else ""))
-
-
-def cmd_remote(a, p):
-    from .ops import set_remote
-    print(set_remote(p, a.url, a.site, push=not a.no_push))
-
-
 def cmd_mcp(a, _p):
     from .mcp_server import serve
     serve(Path(a.root))
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="cadv", description="Учёт версий CAD-деталей build123d поверх git")
+    ap = argparse.ArgumentParser(prog="cadv", description="cadv — версии CAD-проектов для команды: программа (cadv ui), "
+                                 "сервер компании (cadv server), детали build123d с номерами и ревизиями")
     ap.add_argument("--version", action="version", version=f"cadv {__version__}")
     ap.add_argument("-C", dest="root", default=".", help="папка проекта (по умолчанию текущая)")
     ap.add_argument("--json", action="store_true", help="вывод в JSON")
@@ -381,48 +335,21 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument(f"--{c}", type=int)
     s.set_defaults(fn=cmd_mark)
 
-    s = sub.add_parser("branch", help="ветка-альтернатива: cadv branch z1610 \"винт 1610\"")
+    s = sub.add_parser("branch", help="ветка-альтернатива выпусков: cadv branch z1610 \"винт 1610\"")
     s.add_argument("name", nargs="?")
     s.add_argument("goal", nargs="?")
     s.add_argument("--close", action="store_true", help="закрыть без слияния")
     s.set_defaults(fn=cmd_branch)
 
-    s = sub.add_parser("merge", help="слить ветку с перенумерацией ревизий")
+    s = sub.add_parser("merge", help="слить ветку-альтернативу с перенумерацией ревизий")
     s.add_argument("name")
     s.set_defaults(fn=cmd_merge)
 
-    s = sub.add_parser("site", help="статический веб-просмотрщик: ревизии, история, сборки, 3D")
-    s.add_argument("--out", default="site", help="папка сайта (по умолчанию site/)")
-    s.add_argument("--no-build", action="store_true", help="не пересобирать детали, статус по манифестам")
-    s.add_argument("--no-models", action="store_true", help="без 3D/SVG (быстро)")
-    s.set_defaults(fn=cmd_site)
-
-    s = sub.add_parser("publish", help="собрать сайт и залить на VPS просмотрщика (viewer/deploy.sh)")
-    s.add_argument("--to", help="user@host:/путь/sites/<код> (по умолчанию viewer_publish из project.yaml)")
-    s.add_argument("--no-build", action="store_true", help="не пересобирать детали, статус по манифестам")
-    s.set_defaults(fn=cmd_publish)
-
-    s = sub.add_parser("connect", help="подключить проект к своему VPS (поставит сервер, если его нет)")
-    s.add_argument("host", help="root@1.2.3.4 или просто IP")
-    s.add_argument("--domain", help="свой домен (по умолчанию <ip>.sslip.io, DNS не нужен)")
-    s.set_defaults(fn=cmd_connect)
-
-    s = sub.add_parser("user", help="люди на сайте организации: без имени — список, с именем — приглашение")
-    s.add_argument("name", nargs="?", help="кого пригласить")
-    s.add_argument("--admin", action="store_true", help="сможет сам приглашать людей")
-    s.set_defaults(fn=cmd_user)
-
-    s = sub.add_parser("remote", help="подключить проект к серверу (адрес печатает deploy.sh new-project)")
-    s.add_argument("url", help="ssh://user@cad.example.com/opt/cadv/viewer/repos/frz.git")
-    s.add_argument("--site", help="адрес сайта проекта → viewer_url, например https://frz.cad.example.com")
-    s.add_argument("--no-push", action="store_true", help="только записать, не отправлять")
-    s.set_defaults(fn=cmd_remote)
-
-    s = sub.add_parser("push", help="отправить ветки и теги на сервер проекта (после release — само)")
-    s.set_defaults(fn=cmd_push)
-
     s = sub.add_parser("mcp", help="запустить MCP-сервер (stdio) для Claude")
     s.set_defaults(fn=cmd_mcp, needs_project=False)  # проект может создать сам Claude (project_init)
+
+    from .client.commands import register
+    register(sub)
     return ap
 
 

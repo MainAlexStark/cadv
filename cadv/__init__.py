@@ -5,7 +5,7 @@
     from cadv import iface, Assembly
 """
 
-__version__ = "0.1.0"
+__version__ = "0.6.0"
 
 from .interfaces import iface  # noqa: E402
 

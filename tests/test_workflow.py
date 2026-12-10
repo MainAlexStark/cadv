@@ -245,6 +245,6 @@ def test_mcp_chat_flow_from_empty_folder(tmp_path):
     assert ok["built"] and ok["interfaces"] == {"M5.hole_d": 5.5}
     rel = json.loads(tools["release_all"]())
     assert rel[0]["rev"] == "r1" and rel[0]["created"]
-    assert "viewer_url не задан" in tools["viewer_link"]("DMO-A-01")
+    assert "не связан с сервером" in tools["part_link"]("DMO-A-01")
     assert json.loads(tools["mark"]("DMO-A-01", "r1", "ordered", ordered=2))["ordered"] == 2
     assert "part = Box(80, 50, 3)" in json.loads(tools["part_source"]("DMO-A-01"))["part.py"]

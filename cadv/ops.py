@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from build123d import Edge, Shape, Vector, export_step, export_stl, import_step
+from build123d import Shape, Vector, export_step, export_stl, import_step
 
 from . import __version__, gitutil
 from .build import (
@@ -272,7 +272,6 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
             # лист можно гравировать с любой стороны: обратная идёт в слой ENGRAVE_BACK
             cfg["face"] = f"{top}|{_dir_name(-plane.z_dir)}" if top != "auto" else "auto"
         asm_keys, neighbours = assembly_neighbours(project, part.id) if use_assemblies else ([], [])
-        from .site import qr_target
         qr_url = qr_target(project, part.id, rev) if part.tech in ("laser", "print") and cfg.get("qr", True) else None
         try:
             placement = None
@@ -765,17 +764,34 @@ __all__ = [
 ]
 
 
-# ── сервер проекта (git-remote origin, см. viewer/deploy.sh new-project) ──
+# ── сервер компании (git по HTTPS, см. cadv/server) ──
+
+def server_page(project: Project) -> str | None:
+    """Адрес проекта на сайте компании — из origin вида https://cad.firm.ru/git/<проект>.git."""
+    import re as _re
+    url = gitutil.remote_url(project.root) if gitutil.is_repo(project.root) else None
+    m = _re.match(r"^(https?://[^/]+(?:/[^/]+)*?)/git/([^/]+?)\.git$", url or "")
+    return f"{m.group(1)}/p/{m.group(2)}" if m else None
+
+
+def qr_target(project: Project, part_id: str, rev) -> str | None:
+    """Куда ведёт QR на детали: страница модели на сайте компании (или старый viewer_url)."""
+    viewer = project.config.get("viewer_url")
+    if viewer:
+        return f"{str(viewer).rstrip('/')}/{part_id}/{rev}.html"
+    page = server_page(project)
+    return f"{page}/{part_id}/{rev}.html" if page else None
+
 
 def sync(project: Project) -> str:
-    """Отправить ветки и теги на сервер проекта; там хук пересоберёт сайт."""
-    url = gitutil.remote_url(project.root)
-    if not url:
-        raise ProjectError("у проекта нет сервера: подключите его (cadv remote ssh://…), "
-                           "адрес печатает ./deploy.sh new-project КОД на VPS")
-    gitutil.push(project.root)
-    site = project.config.get("viewer_url")
-    return f"Отправлено на {url}" + (f"; сайт обновится через пару минут: {site}/" if site else "")
+    """Получить изменения коллег и отправить свои — на сервер компании."""
+    from .vcs import Repo
+    r = Repo(project.root)
+    if not r.remote_url():
+        raise ProjectError("Проект не связан с сервером компании: откройте его в программе cadv и нажмите «На сервер»")
+    r.sync()
+    page = server_page(project)
+    return "Синхронизировано с сервером" + (f": {page}" if page else "")
 
 
 def push_quiet(project: Project) -> str:
@@ -784,140 +800,6 @@ def push_quiet(project: Project) -> str:
         return ""
     try:
         gitutil.push(project.root)
-        return "\n  отправлено на сервер проекта"
+        return "\n  отправлено на сервер компании"
     except Exception as e:  # noqa: BLE001 — выпуск важнее отправки
-        return f"\n  ! на сервер не отправлено ({str(e).splitlines()[-1][:200]}); повторите: cadv push"
-
-
-def set_remote(project: Project, url: str, viewer_url: str | None = None, push: bool = True) -> str:
-    """Подключить проект к серверу: origin = url, viewer_url в project.yaml, первый push."""
-    if gitutil.remote_url(project.root):
-        gitutil.git(project.root, "remote", "set-url", "origin", url)
-    else:
-        gitutil.git(project.root, "remote", "add", "origin", url)
-    msg = [f"origin → {url}"]
-    if viewer_url:
-        viewer_url = viewer_url.rstrip("/")
-        path = project.root / "project.yaml"
-        lines = path.read_text(encoding="utf-8").splitlines()
-        # Правка строкой, а не через YAML: перезапись словаря потеряла бы
-        # комментарии в project.yaml, а там их пишет человек.
-        for i, line in enumerate(lines):
-            if line.lstrip("# ").startswith("viewer_url:"):
-                lines[i] = f"viewer_url: {viewer_url}"
-                break
-        else:
-            lines.append(f"viewer_url: {viewer_url}")
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        gitutil.commit(project.root, ["project.yaml"], f"cadv: сайт проекта {viewer_url}")
-        msg.append(f"viewer_url: {viewer_url} (QR на деталях со следующего выпуска)")
-    if push:
-        gitutil.push(project.root)
-        msg.append("ветки и теги отправлены, сайт соберётся на сервере")
-    return "\n".join(msg)
-
-
-INSTALL_URL = "https://raw.githubusercontent.com/MainAlexStark/cadv/master/viewer/install.sh"
-
-
-def _ssh_key_hint(host: str) -> str:
-    home = Path.home() / ".ssh"
-    have = any((home / k).exists() for k in ("id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"))
-    gen = "" if have else "ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519 && "
-    return (f"сервер {host} не пускает по ssh-ключу. Один раз в терминале: {gen}ssh-copy-id {host} "
-            "(спросит пароль от VPS из письма хостинга), затем повторите подключение")
-
-
-def server_connect(project: Project, host: str, domain: str | None = None, run=None) -> str:
-    """Подключить проект к своему серверу одним действием.
-
-    host — то, чем вы заходите на VPS по ssh (root@1.2.3.4). Если cadv на нём ещё нет,
-    сервер ставится (Docker, Caddy, просмотрщик; без domain — адрес <ip>.sslip.io).
-    Затем на сервере создаётся репозиторий проекта и сайт, у проекта появляется origin
-    и viewer_url, ветки и теги отправляются. Повторный вызов безопасен.
-    """
-    import re
-    import shlex
-    import subprocess
-
-    run = run or subprocess.run
-    host = host.strip().removeprefix("ssh://").rstrip("/")
-    if "@" not in host:
-        host = f"root@{host}"
-    ssh = [*gitutil.SSH_OPTS, host]
-
-    def remote(cmd: str, timeout: int) -> str:
-        proc = run([*ssh, cmd], capture_output=True, text=True, timeout=timeout)
-        if proc.returncode == 255 and ("Permission denied" in proc.stderr or "publickey" in proc.stderr):
-            raise ProjectError(_ssh_key_hint(host))
-        if proc.returncode != 0:
-            tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-8:])
-            raise ProjectError(f"на сервере {host} не получилось:\n{tail}")
-        return proc.stdout
-
-    steps = []
-    deploy = "/opt/cadv/viewer/deploy.sh"
-    if remote(f"test -x {deploy} && echo yes || echo no", 60).strip() != "yes":
-        # Docker и образ с build123d ставятся минут пять-десять.
-        arg = f" -s -- {shlex.quote(domain)}" if domain else ""
-        out = remote(f"curl -fsSL {INSTALL_URL} | sh{arg}", 1800)
-        steps.append(f"сервер установлен на {host}")
-        login = re.search(r"Вход владельца:\s*(.+)", out)
-        if login:  # сообщить человеку один раз; потом — ./deploy.sh secrets на сервере
-            steps.append(f"вход на сайт: {login.group(1).strip()} (имя / пароль); людей — «пригласи Ивана на сайт»")
-    elif domain:
-        remote(f"{deploy} {shlex.quote(domain)}", 1800)
-        steps.append(f"сервер перенастроен на {domain}")
-    out = remote(f"{deploy} new-project {shlex.quote(project.code)}", 600)
-    repo = re.search(r"^CADV_REPO=(\S+)", out, re.M)
-    site = re.search(r"^CADV_SITE=(\S+)", out, re.M)
-    if not repo or not site:
-        raise ProjectError("сервер не вернул адрес репозитория — обновите его: ssh "
-                           f"{host} {deploy} update")
-    # ssh-адрес — тот же, по которому мы зашли: имя из sslip.io или домена
-    # дало бы второй вопрос о ключе хоста и лишнюю зависимость от DNS.
-    steps.append(set_remote(project, f"ssh://{host}{repo.group(1)}", site.group(1)))
-    steps.append(f"сайт проекта: {site.group(1)}/ (первая сборка — несколько минут)")
-    return "\n".join(steps)
-
-
-def _server_host(project: Project) -> str:
-    """Сервер проекта — из git-адреса origin (ssh://root@host/…)."""
-    import re
-    url = gitutil.remote_url(project.root) or ""
-    m = re.match(r"ssh://([^/]+)/", url) or re.match(r"([^:/]+@[^:/]+):", url)
-    if not m:
-        raise ProjectError("проект не подключён к серверу: «подключи проект к серверу 1.2.3.4» (cadv connect)")
-    return m.group(1)
-
-
-def _server_run(project: Project, args: str, run=None, timeout: int = 120) -> str:
-    import subprocess
-    run = run or subprocess.run
-    host = _server_host(project)
-    proc = run([*gitutil.SSH_OPTS, host, f"/opt/cadv/viewer/deploy.sh {args}"],
-               capture_output=True, text=True, timeout=timeout)
-    if proc.returncode == 255 and ("Permission denied" in proc.stderr or "publickey" in proc.stderr):
-        raise ProjectError(_ssh_key_hint(host))
-    if proc.returncode != 0:
-        tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-6:])
-        raise ProjectError(f"на сервере {host} не получилось:\n{tail}")
-    return proc.stdout
-
-
-def user_invite(project: Project, name: str, admin: bool = False, run=None) -> str:
-    """Пригласить человека на сайт организации: ссылка, по которой он сам задаёт пароль."""
-    import re
-    import shlex
-    out = _server_run(project, f"user-add {shlex.quote(name)}" + (" --admin" if admin else ""), run)
-    m = re.search(r"CADV_INVITE=(\S+)", out)
-    if not m:
-        raise ProjectError("сервер не вернул ссылку: обновите его (ssh … /opt/cadv/viewer/deploy.sh update)")
-    return (f"Ссылка для {name}{' (администратор)' if admin else ''}: {m.group(1)}\n"
-            "Действует 7 дней; по ней человек сам задаёт пароль. Список людей — на сайте, /admin.")
-
-
-def users_list(project: Project, run=None) -> list[dict[str, Any]]:
-    out = _server_run(project, "users", run)
-    return [{"name": n, "admin": rest.strip() == "admin"}
-            for n, _, rest in (line.partition("\t") for line in out.splitlines() if line.strip())]
+        return f"\n  ! на сервер не отправлено ({str(e).splitlines()[-1][:200]}); повторите: cadv sync"

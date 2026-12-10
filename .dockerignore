@@ -1,6 +1,7 @@
-# В образ сборщика (viewer/builder/Dockerfile) идёт только код cadv:
-# без этого в контекст попали бы сайты и репозитории проектов из viewer/.
+# В образ идёт только код пакета cadv.
 *
 !pyproject.toml
 !README.md
+!LICENSE
 !cadv
+**/__pycache__
