@@ -1,0 +1,157 @@
+"""Сервер компании: первый запуск, сотрудники, проекты, git по HTTP, защита main, запрос на слияние,
+и программа на компьютере поверх него."""
+import json
+import socket
+import subprocess
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("uvicorn")
+pytest.importorskip("httpx")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    import uvicorn
+
+    from cadv.server.app import create_app
+
+    monkeypatch.setenv("CADV_BUILD", "0")  # выгрузка моделей в фоне здесь не нужна
+    port = free_port()
+    app = create_app(tmp_path / "data", None)
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    t = threading.Thread(target=srv.run, daemon=True)
+    t.start()
+    for _ in range(100):
+        if srv.started:
+            break
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}"
+    srv.should_exit = True
+    t.join(5)
+
+
+class Client:
+    """Браузер с cookie-сессией."""
+
+    def __init__(self, base: str):
+        import http.cookiejar
+        self.base = base
+        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def __call__(self, method: str, path: str, body=None, expect: int = 200):
+        req = urllib.request.Request(self.base + path, method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Content-Type": "application/json", "X-Cadv": "1"})
+        try:
+            with self.op.open(req) as r:
+                code, data = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            code, data = e.code, e.read()
+        assert code == expect, (code, data[:300])
+        return json.loads(data) if data and data[:1] in b"{[" else data
+
+
+def git(cwd, *args, check=True):
+    return subprocess.run(["git", *args], cwd=cwd, check=check, capture_output=True, text=True)
+
+
+def test_team_flow(server, tmp_path):
+    admin = Client(server)
+    assert admin("GET", "/api/meta")["setup_needed"]
+    admin("POST", "/api/setup", {"login": "alex", "password": "secret123", "company": "Станкострой"})
+    assert not admin("GET", "/api/meta")["setup_needed"]
+
+    # сотрудник по приглашению и сотрудник с паролем
+    inv = admin("POST", "/api/users", {"login": "oleg", "name": "Олег"})
+    token = inv["invite_url"].rsplit("/", 1)[1]
+    oleg = Client(server)
+    oleg("POST", f"/api/invite/{token}", {"password": "olegpass1"})
+    assert oleg("GET", "/api/me")["user"]["login"] == "oleg"
+    admin("POST", "/api/users", {"login": "ivan", "name": "Иван", "password": "ivanpass1"})
+
+    # проект из шаблона, сотрудники могут писать
+    p = admin("POST", "/api/projects", {"name": "Кронштейн", "slug": "bracket", "template": "build123d"})
+    url = p["clone_url"]
+    users = {u["login"] for u in admin("GET", "/api/users")["users"]}
+    assert users == {"alex", "oleg", "ivan"}
+
+    # git по HTTP с паролем сотрудника
+    auth_url = url.replace("http://", "http://ivan:ivanpass1@")
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", auth_url, str(work))
+    git(work, "config", "user.email", "ivan@example.com")
+    git(work, "config", "user.name", "Иван")
+    (work / "note.md").write_text("заметка\n", encoding="utf-8")
+    git(work, "add", "-A")
+    git(work, "commit", "-qm", "заметка")
+    git(work, "push", "-q", "origin", "HEAD:refs/heads/ivan-note")
+
+    # без пароля — нельзя
+    anon = git(tmp_path, "clone", "-q", url, str(tmp_path / "anon"), check=False)
+    assert anon.returncode != 0
+
+    # лента: кто и что отправил
+    feed = admin("GET", "/api/activity")["events"]
+    push = [e for e in feed if e["kind"] in ("push", "branch_create")]
+    assert push and push[0]["user"]["login"] == "ivan"
+
+    br = {b["name"]: b for b in admin("GET", "/api/projects/bracket/branches")["branches"]}
+    assert br["ivan-note"]["vs_base"]["ahead"] == 1
+
+    # защищённая main: прямой push запрещён, только через запрос на слияние
+    admin("PATCH", "/api/projects/bracket", {"protect_main": True})
+    bad = git(work, "push", "origin", "HEAD:refs/heads/main", check=False)
+    assert bad.returncode != 0 and "защищена" in bad.stderr
+
+    mr = admin("POST", "/api/projects/bracket/merges", {"source": "ivan-note", "title": "Заметка"})["merge"]
+    got = admin("GET", f"/api/projects/bracket/merges/{mr['number']}")
+    assert got["merge"]["mergeable"]["ok"]
+    admin("POST", f"/api/projects/bracket/merges/{mr['number']}/merge", {"delete_branch": True})
+    tree = admin("GET", "/api/projects/bracket/tree?ref=main")
+    assert "note.md" in {e["name"] for e in tree["entries"]}
+    names = {b["name"] for b in admin("GET", "/api/projects/bracket/branches")["branches"]}
+    assert "ivan-note" not in names
+
+
+def test_local_app_clone_branch_push(server, tmp_path, monkeypatch):
+    """Программа на компьютере: вход, скачать проект, новая ветка, сохранить и отправить."""
+    from starlette.testclient import TestClient
+
+    from cadv.client.config import Config
+    from cadv.client.local import create_app
+
+    admin = Client(server)
+    admin("POST", "/api/setup", {"login": "alex", "password": "secret123"})
+    admin("POST", "/api/projects", {"name": "Пустой", "slug": "empty", "template": "empty"})
+
+    monkeypatch.setenv("CADV_HOME", str(tmp_path / "home"))
+    cfg = Config()
+    cfg.data["workspace"] = str(tmp_path / "ws")
+    app = create_app(cfg)
+    with TestClient(app, base_url="http://127.0.0.1:7357", headers={"X-Cadv": "1"}) as c:
+        r = c.post("/api/login", json={"server": server, "login": "alex", "password": "secret123"})
+        assert r.status_code == 200, r.text
+        pid = c.post("/api/local/clone", json={"slug": "empty"}).json()["id"]
+        path = Path(c.get(f"/api/l/{pid}/status").json()["path"])
+        assert c.post(f"/api/l/{pid}/branch", json={"name": "proba"}).status_code == 200
+        (path / "plate.step").write_text("ISO-10303-21;\nEND-ISO-10303-21;\n", encoding="utf-8")
+        st = c.get(f"/api/l/{pid}/status").json()
+        assert st["branch"] == "proba" and st["dirty"]
+        assert c.post(f"/api/l/{pid}/save", json={"message": "плита"}).status_code == 200
+        assert c.post(f"/api/l/{pid}/sync", json={"what": "push"}).status_code == 200
+        # чужой хост не пускаем (защита от сайтов в браузере)
+        assert TestClient(app, base_url="http://evil.example").get("/api/meta").status_code in (400, 403)
+
+    names = {b["name"] for b in admin("GET", "/api/projects/empty/branches")["branches"]}
+    assert "proba" in names

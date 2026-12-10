@@ -140,6 +140,22 @@ def make_tools(root: Path) -> dict[str, Any]:
                 out.append({"server": sent})
         return _clip(out)
 
+    def part_link(part: str, rev: str | None = None) -> str:
+        """Ссылка на деталь на сайте компании (3D, STEP, история) — давайте её человеку, когда он хочет посмотреть."""
+        from .ops import qr_target
+        pr = proj()
+        p = pr.part(part)
+        if not rev and not p.vendor:
+            latest = pr.latest(p.id)
+            rev = str(latest.rev) if latest else "work"
+        url = qr_target(pr, p.id, rev or "work")
+        return url or "Проект не связан с сервером компании: откройте его в программе cadv и нажмите «На сервер»"
+
+    def assembly_export(assembly: str, travel: dict[str, float] | None = None) -> str:
+        """STEP сборки (build/assemblies/<имя>.step): дерево, цвета, номера; travel — положение ходов {"x": 100}."""
+        from .build import export_assembly
+        return _clip({"step": str(export_assembly(proj(), assembly, travel))})
+
     def team_status() -> str:
         """Состояние проекта для команды: ветка, несохранённые файлы, расхождение с сервером компании."""
         from .vcs import Repo
@@ -201,7 +217,7 @@ def make_tools(root: Path) -> dict[str, Any]:
         parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check,
         project_init, part_new, vendor_new, part_write, release, release_all, measure, mark,
         branch_create, branch_merge, assembly_export, team_status, version_save, team_sync, branches_list,
-        branch_switch, history, version_restore)}
+        branch_switch, history, version_restore, part_link)}
 
 
 def serve(root: Path) -> None:

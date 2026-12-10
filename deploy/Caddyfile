@@ -1,0 +1,18 @@
+# HTTPS-сертификат Caddy получает сам (Let's Encrypt) для домена из CADV_DOMAIN.
+{$CADV_DOMAIN} {
+	encode {
+		zstd
+		gzip
+		match {
+			header Content-Type text/*
+			header Content-Type application/json*
+			header Content-Type application/javascript*
+			header Content-Type model/*
+			header Content-Type image/svg+xml*
+			header Content-Type application/step*
+		}
+	}
+	reverse_proxy cadv:8000 {
+		flush_interval -1
+	}
+}

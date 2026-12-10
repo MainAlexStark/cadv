@@ -49,7 +49,8 @@ def basic_header(login: str, secret: str) -> str:
 
 def check_branch_name(name: str) -> str:
     name = name.strip().replace(" ", "-")
-    if not name or not BRANCH_RE.match(name) or name.startswith("-") or name.endswith(".lock") or name == "HEAD":
+    if not name or not BRANCH_RE.match(name) or name.startswith("-") or name.endswith(".lock") or name == "HEAD" \
+            or ".." in name or "//" in name or name.endswith("/") or name.endswith("."):
         raise VcsError(f"Недопустимое имя ветки: {name!r}. Буквы, цифры, «-», «_», «/»; без пробелов и точек в конце")
     return name
 
@@ -406,7 +407,9 @@ class Repo:
     def _name_for(self, sha: str) -> str:
         msg = (self.path / ".git" / "MERGE_MSG")
         if msg.exists():
-            m = re.search(r"Merge (?:remote-tracking )?branch '([^']+)'", msg.read_text("utf-8", "replace"))
+            text = msg.read_text("utf-8", "replace")
+            m = re.search(r"Слияние ветки «([^»]+)»", text) or \
+                re.search(r"Merge (?:remote-tracking )?branch '([^']+)'", text)
             if m:
                 return m.group(1)
         return sha[:8]

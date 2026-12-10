@@ -322,7 +322,9 @@ input[type=color].input { padding: 3px; width: 70px; }
 .g-sha { font-family: var(--mono); font-size: 12px; color: var(--mut); }
 .merge-ic { color: var(--mut); display: inline-flex; }
 .wip-badge { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 6px; font-weight: 600; font-size: 12.5px; color: var(--warn); background: var(--warn-soft); }
-.g-row.wip .g-msg { gap: 10px; }
+.g-row.wip .g-msg { gap: 10px; white-space: nowrap; overflow: hidden; }
+.g-row.wip .g-msg > * { flex: none; }
+.wip-badge { white-space: nowrap; }
 .g-line { fill: none; stroke-width: 2.2; transition: stroke-width .1s; }
 .g-line.dashed { stroke-dasharray: 3 3; }
 .g-line.hl { stroke-width: 3.6; }

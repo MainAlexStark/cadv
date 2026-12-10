@@ -112,23 +112,32 @@ plunge: 100, rpm: 12000, safe_z: 3, tool_angle: 60, depth: 0.25}`.
 |---|---|
 | `parts_list`, `part_history`, `part_source`, `part_diff` | `project_init`, `part_new`, `vendor_new`, `part_write` (пишет скрипт и сразу собирает) |
 | `stale_check`, `where_used`, `bom`, `check` | `release`, `release_all`, `measure`, `mark` |
-| `viewer_link`, `assembly_export`, `site_build`, `users_list` | `server_connect`, `project_push`, `project_remote`, `user_invite`, `branch_create`, `branch_merge`, `site_publish` |
+| `part_link`, `assembly_export` | `branch_create`, `branch_merge` (ветки-альтернативы выпусков) |
+| `team_status`, `branches_list`, `history` | `version_save`, `team_sync`, `branch_switch`, `version_restore` (работа с командой) |
 
 Сервер ищет `project.yaml` от папки запуска вверх. Изменяющие инструменты помечены в описании «ИЗМЕНЯЕТ»,
 каждый выпуск — коммит и тег в git проекта, так что любой шаг откатывается.
 
-## CLI
+## Команды
 
-То же, что делает Claude, доступно из терминала:
+Программа ставится командой с сайта конторы (`curl -fsSL https://cad.контора.ru/install.sh | sh`) или
+`uv tool install --python 3.12 git+https://github.com/MainAlexStark/cadv`.
 
-```bash
-uv tool install --python 3.12 git+https://github.com/MainAlexStark/cadv
-cd ~/slider && cadv status && cadv release SLD-R-01 && cadv bom && cadv site && cadv publish
-```
+| Работа с командой | Что делает |
+|---|---|
+| `cadv ui` | программа на компьютере в браузере (`http://localhost:7357`) |
+| `cadv setup --server https://cad.контора.ru` | вход, ярлык программы, ссылки `cadv://` для кнопок «Открыть в CAD» |
+| `cadv login https://cad.контора.ru` | войти на сервер |
+| `cadv projects` | проекты на компьютере и на сервере |
+| `cadv clone frezer` | скачать проект в `~/Documents/cadv/frezer` |
+| `cadv save "Плита толще"` | сохранить версию и отправить (`--local` — только сохранить) |
+| `cadv sync` | получить изменения коллег и отправить свои |
+| `cadv switch portal-12` / `-c новая` | перейти в ветку / создать; несохранённые правки остаются в своей ветке |
+| `cadv branches`, `cadv history` | ветки (впереди/позади основной, отправлена ли) и дерево истории |
+| `cadv rollback a8ac8e8` | откатить проект к версии новой версией |
+| `cadv models`, `cadv open FRZ-Z-01 --ref main --app fusion` | модели любой версии; открыть в CAD |
 
-
-
-| Команда | Что делает |
+| Детали cadv (номера, ревизии) | Что делает |
 |---|---|
 | `cadv init FRZ --node Z="Ось Z"` | новый проект (и git-репозиторий) |
 | `cadv new Z "Плита Z" --tech mill --material Д16Т` | деталь со следующим номером в узле |
@@ -136,63 +145,55 @@ cd ~/slider && cadv status && cadv release SLD-R-01 && cadv bom && cadv site && 
 | `cadv measure HM12.axis_height 24.9` | внести замер; покажет, какие ревизии устарели |
 | `cadv build [деталь\|сборка]` | собрать в `build/`, посчитать хэш, показать прочитанные интерфейсы |
 | `cadv status` | что изменилось по геометрии, что устарело из-за интерфейсов, какие сборки требуют проверки |
-| `cadv diff FRZ-Z-01 r1 [r2] [--svg out.svg]` | объём, габариты, отверстия до/после, интерфейсы; картинка наложения (зелёный — добавлено, красный — удалено) |
-| `cadv check [сборка]` | все детали собираются; пересечения в крайних положениях ходов; видимость маркировки лучами |
-| `cadv release FRZ-Z-01` | новая ревизия (если хэш изменился): маркировка, STEP/DXF/STL, manifest, коммит и тег `FRZ-Z-01/r2` |
-| `cadv bom [сборка] [--csv f]` | спецификация с ревизиями и статусами |
-| `cadv where FRZ-Z-01` | в каких сборках и ветках стоит, какие ревизии изготовлены |
-| `cadv log FRZ-Z-01` | история ревизий |
+| `cadv diff FRZ-Z-01 r1 [r2] [--svg out.svg]` | объём, габариты, отверстия до/после, интерфейсы; картинка наложения |
+| `cadv check [сборка]` | все детали собираются; пересечения в крайних положениях ходов; видимость маркировки |
+| `cadv release FRZ-Z-01` | новая ревизия (если хэш изменился): маркировка, STEP/DXF/STL, manifest, коммит и тег; отправка на сервер |
+| `cadv bom [сборка] [--csv f]`, `cadv where FRZ-Z-01`, `cadv log FRZ-Z-01` | спецификация, где стоит деталь, история ревизий |
 | `cadv mark FRZ-Z-01.r2 made --made 2` | статус и счётчики физических экземпляров |
-| `cadv branch z1610 "винт 1610"` / `--close` | ветка-альтернатива от main / закрыть без слияния |
-| `cadv merge z1610` | слить: `r2-z1610` → следующая свободная `r3` (`alias_of` в манифесте), пересборка и check |
-| `cadv site [--out site] [--no-build]` | статический веб-просмотрщик (см. ниже) |
-| `cadv publish [--to user@host:путь]` | собрать сайт и залить на VPS (`viewer_publish`) |
-| `cadv connect root@1.2.3.4 [--domain …]` | подключить проект к своему VPS (сервер поставится сам) |
-| `cadv remote ssh://… --site https://cad.example.com/p/frz` | подключить к уже созданному репозиторию |
-| `cadv user [ИМЯ] [--admin]` | люди на сайте: список или приглашение |
-| `cadv push` | отправить ветки и теги на сервер (после `release` — само) |
+| `cadv branch z1610 "винт 1610"` / `--close`, `cadv merge z1610` | ветка-альтернатива выпусков; слияние с перенумерацией `r2-z1610` → `r3` |
 | `cadv mcp` | MCP-сервер (stdio) для Claude |
 
-Глобальные флаги: `-C папка`, `--json`.
+Глобальные флаги: `-C папка`, `--json`. QR на детали ведёт на страницу модели на сайте конторы
+(`https://cad.контора.ru/p/<проект>/<деталь>/<ревизия>.html`), если проект скачан с сервера.
 
-## Свой домен и сервер
+## Сервер
 
-На главной проекта — 3D изделия с деревом состава: наведение или клик по строке подсвечивает деталь,
-клик по детали в 3D подсвечивает строку. `versions.html` — история изделия: версия — выпуски деталей
-за один заход (перерыв меньше 15 минут), для каждой видно, какие детали изменены, добавлены или сняты,
-целиком или по узлу. Детали стоят на сегодняшних местах сборки.
-
-Сайт один на контору: `https://cad.example.com/` — список проектов, `/p/<код>/` — проект, `/admin` — пользователи.
-Нужна одна DNS-запись `A` `cad` → IP сервера (есть IPv6 — ещё `AAAA`). В Cloudflare — «DNS only» (серое облако),
-иначе Caddy не получит сертификат. Без своего домена работает адрес `<ip>.sslip.io`.
+`deploy/install.sh` ставит Docker и запускает `docker compose` из корня репозитория: контейнер `cadv`
+(сайт, git, выгрузка моделей) и `caddy` (HTTPS). Домен — в `/opt/cadv/.env` (`CADV_DOMAIN=…`).
 
 | Где | Что |
 |---|---|
-| `/opt/cadv` | код cadv; `viewer/deploy.sh` — развёртывание, обновление, проекты, люди |
-| `/var/lib/cadv/repos/<код>.git` | хранилища проектов (git) |
-| `/var/lib/cadv/sites/p/<код>/` | собранные сайты проектов (пересобираются после каждой отправки) |
-| `/var/lib/cadv/auth/users.json` | учётные записи (пароли — PBKDF2) |
-| `/opt/cadv/viewer/deploy/cadv-viewer.env` | адрес сайта, пароль владельца |
+| том `cadv_cadv-data` → `/data` | `cadv.db` (пользователи, лента, запросы на слияние), `repos/<проект>.git`, `cache/` (STEP и 3D версий) |
+| `https://cad.контора.ru/git/<проект>.git` | git-хранилище проекта: логин и пароль сайта или токен из «Настройки → Токены» |
+| `/install.sh`, `/install.ps1`, `/download/` | установка программы сотрудникам (колесо cadv лежит в образе) |
 
-Данные лежат отдельно от кода: обновление или новая установка `/opt/cadv` их не трогают.
-
-| Команда на сервере (`/opt/cadv/viewer/deploy.sh`) | |
+| Команда | |
 |---|---|
-| `cad.example.com` или без аргумента | развернуть или перенастроить (без домена — `<ip>.sslip.io`) |
-| `new-project КОД` | хранилище проекта и сайт `/p/код/` (обычно это делает `cadv connect`) |
-| `user-add ИМЯ [--admin]` / `users` | ссылка-приглашение / кто есть |
-| `secrets` | адрес сайта и вход владельца (`admin`) |
-| `projects`, `update`, `status`, `logs`, `restart`, `down` | как у MCP-серверов |
+| `sudo sh /opt/cadv/deploy/install.sh update` | обновить |
+| `docker compose exec cadv cadv server-admin alex` | создать администратора или сменить пароль |
+| `docker compose exec cadv cadv server-import /data/frz.git frz` | перенести готовый git-репозиторий со всей историей |
+| `docker compose logs -f cadv` | журнал |
 
-`CADV_VIEWER_OPEN=true` в env — сайт без входа. Журнал сборки сайта: `/var/lib/cadv/repos/<код>.git/site-build.log`.
-Прежние адреса `<код>.<домен>` перенаправляются на `/p/<код>/`. Проект на другой машине:
-`git clone ssh://root@1.2.3.4/var/lib/cadv/repos/frz.git`.
+| Переменная | |
+|---|---|
+| `CADV_BUILD_WORKERS` (1) | сколько версий выгружать параллельно |
+| `CADV_BUILD=0` | не выгружать модели (только git и сайт) |
+| `CADV_BUILD_TIMEOUT` (1800) | предел на выгрузку одной версии, секунд |
+
+Без Docker: `pip install git+https://github.com/MainAlexStark/cadv` и `cadv server --data /var/lib/cadv --port 8000 --url https://cad.контора.ru` за любым HTTPS-прокси.
+
+**Переезд со старого просмотрщика** (`viewer/deploy.sh`): `install.sh` сам остановит его и перенесёт проекты из `/var/lib/cadv/repos` со всей историей. Вручную:
+скопируйте хранилище в том (`docker compose cp /var/lib/cadv/repos/frz.git cadv:/data/import-frz.git`)
+и выполните `docker compose exec cadv cadv server-import /data/import-frz.git frz`. Старые QR (`/p/frz/<деталь>/<ревизия>.html`)
+продолжают работать. На компьютере: `git remote set-url origin https://cad.контора.ru/git/frz.git`.
 
 ## Разработка
 
 ```bash
 git clone https://github.com/MainAlexStark/cadv && cd cadv
 uv venv --python 3.12 && uv pip install -e '.[dev]' && uv run pytest
+uv run cadv server --data /tmp/cadv-data --port 8000   # сервер для разработки
+uv run cadv ui                                         # программа
 ```
 
 [examples/frezer](examples/frezer) — фрагмент оси Z фрезера, на нём тесты проверяют сценарий из концепции

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from build123d import Edge, Shape, Vector, export_step, export_stl, import_step
+from build123d import Shape, Vector, export_step, export_stl, import_step
 
 from . import __version__, gitutil
 from .build import (

@@ -709,7 +709,7 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
             r["build"] = srv.builder.state(p["slug"], r["sha"])
         return {"branches": res, "default_branch": repo.default_branch()}
 
-    def models_for(slug: str, sha: str, parent: str | None) -> dict[str, Any]:
+    def models_for(slug: str, sha: str, parent: str | None, project_id: int | None = None) -> dict[str, Any]:
         idx = srv.builder.index(slug, sha)
         res: dict[str, Any] = {"state": srv.builder.state(slug, sha)}
         if idx:
@@ -718,6 +718,9 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
                 pidx = srv.builder.index(slug, parent)
                 if pidx:
                     res["geometry"] = compare(pidx, idx)
+                elif project_id is not None:
+                    # родитель ещё не выгружен — ставим в очередь, чтобы было с чем сравнить
+                    srv.builder.enqueue(project_id, slug, parent)
         return res
 
     @api
@@ -728,7 +731,7 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
         c = repo.commit(sha)
         decorate([c])
         parent = c["parents"][0] if c["parents"] else None
-        mod = models_for(p["slug"], sha, parent)
+        mod = models_for(p["slug"], sha, parent, p["id"])
         known = mod.get("models")
         if not known:
             for s in [parent] if parent else []:
@@ -781,7 +784,7 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
         mb = repo.merge_base(base, head) or base
         commits = decorate(repo.commits_between(base, head))
         files = repo.changed_files(mb, head)
-        mod = models_for(p["slug"], head, mb)
+        mod = models_for(p["slug"], head, mb, p["id"])
         known = mod.get("models")
         return {"base": base, "head": head, "merge_base": mb, "commits": commits, "files": files,
                 "behind": repo.ahead_behind(base, head)[0],
@@ -979,7 +982,7 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
             mb = repo.merge_base(base, head) or base
             d["commits"] = decorate(repo.commits_between(mb, head))
             d["files"] = repo.changed_files(mb, head)
-            mod = models_for(p["slug"], head, mb)
+            mod = models_for(p["slug"], head, mb, p["id"])
             known = mod.get("models") or (srv.builder.index(p["slug"], mb) or {}).get("models")
             d["affected"] = affected(known or [], [f["path"] for f in d["files"]]) if known else []
             d["models"] = mod
@@ -1036,7 +1039,7 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
     # -------------------------------------------------------- activity ----
     @api
     async def activity(request: Request):
-        u = need_user(request)
+        need_user(request)
         q = request.query_params
         where, args = ["1=1"], []
         if q.get("project"):

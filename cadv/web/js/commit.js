@@ -210,7 +210,9 @@ export function commitPanel(ctx, sha, opts = {}) {
     const actions = opts.actions ? opts.actions(c) : [];
     const geo = c.models && c.models.geometry;
     const affected = c.affected || [];
-    const changedModels = new Set(affected.concat(geo ? Object.entries(geo).filter(([, v]) => v !== 'same' && v !== 'unknown').map(([k]) => k) : []));
+    // когда обе версии выгружены — верим сравнению геометрии, иначе грубой оценке по исходникам
+    const geoKnown = geo && Object.values(geo).some((v) => v !== 'unknown');
+    const changedModels = new Set(geoKnown ? Object.entries(geo).filter(([, v]) => v !== 'same' && v !== 'unknown').map(([k]) => k) : affected);
     const comments = c.comments ? commentsBlock(ctx, `${ctx.base}/commits/${c.sha}/comments`, c.comments) : null;
     const allModels = h('details.all-models', h('summary', icon('cube', 14), 'Все модели этой версии'));
     let allLoaded = false;
