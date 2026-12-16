@@ -5,6 +5,7 @@ import {
 } from './core.js';
 import { historyGraph, aheadBehind } from './graph.js';
 import { commitPanel, modelsBlock, fileStatus, diffView } from './commit.js';
+import { workbench } from './workbench.js';
 
 const L = () => state.meta;
 const field = (label, input, hint) => h('label.field', h('span', label), input, hint ? h('small.muted', hint) : null);
@@ -204,6 +205,7 @@ route('/l/:id', async ({ id }, q, tok) => {
       branchBtn,
       h('div.grow'),
       h('button.btn.ghost', { title: 'Обновить', onclick: (e) => busy(e.currentTarget, (async () => { if (s.slug) await api(`${base}/sync`, { body: { what: 'fetch' } }).catch(() => {}); await refresh(); })()) }, icon('sync', 15)),
+      h('button.btn.ghost', { title: 'Модель, дерево состава и версии в одном окне', onclick: () => { const w = workbench(ctx, { branch: s.branch || null }); modal(s.name, h('div.v3d-modal', w), [], { full: true, onClose: () => w.api.viewer.api.dispose() }); } }, icon('layers', 15), '3D и состав'),
       h('button.btn.ghost', { title: 'Собрать STEP и 3D из кода рабочей папки, в том числе из несохранённых правок', onclick: () => buildDialog() }, icon('cube', 15), 'Собрать STEP'),
       h('button.btn.ghost', { onclick: () => api(`${base}/reveal`, { body: {} }) }, icon('folder', 15), 'Папка'),
       s.web_url ? h('a.btn.ghost', { href: s.web_url, target: '_blank' }, icon('external', 15), 'На сайте') : null,

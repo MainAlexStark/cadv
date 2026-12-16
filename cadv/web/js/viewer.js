@@ -25,7 +25,7 @@ function parseSTL(buf) {
   return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x8b93a7, metalness: 0.15, roughness: 0.55 }));
 }
 
-async function loadObject(url) {
+export async function loadObject(url) {
   const r = await fetch(url, { credentials: 'same-origin' });
   if (!r.ok) {
     let msg = `Модель не загрузилась (${r.status})`;
@@ -159,7 +159,10 @@ export function viewer3d(opts = {}) {
   // с учётом и вертикального, и горизонтального угла обзора.
   function fit(obj = root, dirArr) {
     if (!obj) return;
-    const box = new THREE.Box3().setFromObject(obj);
+    const objs = Array.isArray(obj) ? obj : [obj];
+    if (!objs.length) return;
+    const box = new THREE.Box3();
+    objs.forEach((o) => box.expandByObject(o));
     if (box.isEmpty()) return;
     lastBox = box;
     const center = box.getCenter(new THREE.Vector3());
@@ -170,13 +173,14 @@ export function viewer3d(opts = {}) {
     const tv = Math.tan((camera.fov * Math.PI) / 360), th = tv * camera.aspect;
     // углы габаритов каждой детали плотнее облегают сборку, чем 8 углов общего габарита
     const pts = [];
-    obj.updateWorldMatrix(true, true);
-    obj.traverse((o) => {
-      if (!o.isMesh) return;
+    objs.forEach((ob) => ob.updateWorldMatrix(true, true));
+    objs.forEach((ob) => ob.traverse((o) => {
+      if (!o.isMesh || !o.visible) return;
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
       const b = o.geometry.boundingBox;
       for (let i = 0; i < 8; i++) pts.push(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(o.matrixWorld));
-    });
+    }));
+    if (!pts.length) return;
     const mid = new THREE.Vector3(), lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = lo.clone().negate();
     const proj = pts.map((p) => { const d = p.clone().sub(center); const q = new THREE.Vector3(d.dot(right), d.dot(camUp), d.dot(dir)); lo.min(q); hi.max(q); return q; });
     // смещаем центр кадра в середину проекции, чтобы модель стояла посередине
@@ -195,7 +199,7 @@ export function viewer3d(opts = {}) {
     camera.updateProjectionMatrix();
     controls.target.copy(center);
     controls.update();
-    placeGrid(box);
+    if (obj === root) placeGrid(box);
   }
 
   function nextView() {
@@ -239,6 +243,7 @@ export function viewer3d(opts = {}) {
         // грань чуть «отодвинута», чтобы линии рёбер рисовались поверх без мерцания
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       });
+      m.userData.base = m.material.color.clone();
       if (src && src.dispose) src.dispose();
       if (mark) m.material.color.setRGB(0.05, 0.05, 0.06); // маркировка — тёмной, как гравировка
       else addEdges(m);
@@ -254,24 +259,87 @@ export function viewer3d(opts = {}) {
     m.add(lines);
   }
 
-  async function load(url) {
+  // keep — не двигать камеру (переключение версий: модель меняется, ракурс остаётся)
+  let loadSeq = 0;
+  async function load(url, o = {}) {
+    const my = ++loadSeq;
     status.style.display = '';
-    status.replaceChildren(h('span.spin'), 'Загружаю модель…');
+    status.replaceChildren(h('span.spin'), o.label || 'Загружаю модель…');
     try {
       const obj = await loadObject(url);
-      if (disposed) return;
-      if (root) scene.remove(root);
+      if (disposed || my !== loadSeq) return null;
+      setGhost(null);
+      if (root) { scene.remove(root); free(root); }
       prepare(obj);
+      if (wire) obj.traverse((m) => { if (m.isMesh) m.material.wireframe = true; });
       root = obj;
       scene.add(obj);
       resize();
-      fit();
+      if (!(o.keep && lastBox)) fit();
+      else { lastBox = new THREE.Box3().setFromObject(obj); placeGrid(lastBox); }
       status.style.display = 'none';
       if (!raf) loop();
+      return obj;
     } catch (e) {
-      status.replaceChildren(icon('alert', 16), e.message);
+      if (my === loadSeq) status.replaceChildren(icon('alert', 16), e.message);
+      return null;
     }
   }
+
+  function free(obj) {
+    obj.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.isMesh && o.material && o.material.dispose) o.material.dispose(); });
+  }
+
+  // Подсветка выбранного: синяя «подсветка изнутри», остальное как было
+  const HI = new THREE.Color(0x2f6bff);
+  function highlight(set) {
+    root && root.traverse((o) => {
+      if (!o.isMesh || !o.material.emissive) return;
+      const on = set && set.has(o);
+      o.material.emissive.copy(on ? HI : new THREE.Color(0));
+      o.material.emissiveIntensity = on ? 0.55 : 0;
+    });
+  }
+  function setHidden(set) {
+    root && root.traverse((o) => { if (o.isMesh) o.visible = !(set && set.has(o)); });
+  }
+  // Раскраска сравнения: fn(mesh) → {color, opacity} | null (свой цвет)
+  function paint(fn) {
+    root && root.traverse((o) => {
+      if (!o.isMesh || !o.userData.base) return;
+      const r = fn ? fn(o) : null;
+      o.material.color.copy(r && r.color != null ? new THREE.Color(r.color).convertSRGBToLinear() : o.userData.base);
+      const op = r && r.opacity != null ? r.opacity : 1;
+      o.material.opacity = op;
+      o.material.transparent = op < 1;
+      o.material.depthWrite = op >= 0.5;
+      o.children.forEach((c) => { if (c.userData.cadvEdges) c.visible = edges && op >= 0.5; });
+    });
+  }
+  // «Призрак»: объект другой версии (например, снятые детали) полупрозрачным цветом
+  function setGhost(obj, color = 0xd73a49) {
+    if (ghost) { scene.remove(ghost); free(ghost); ghost = null; legend.replaceChildren(); }
+    if (!obj) return;
+    obj.traverse((o) => {
+      if (o.isMesh) o.material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false });
+      if (o.userData.cadvEdges) o.visible = false;
+    });
+    ghost = obj;
+    scene.add(obj);
+  }
+
+  // Клик по модели (без перетаскивания) → onPick(mesh | null)
+  let pickCb = null, downAt = null;
+  const ray = new THREE.Raycaster();
+  renderer.domElement.addEventListener('pointerdown', (e) => { downAt = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!pickCb || !downAt || !root) return;
+    if (Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) return;
+    const r = renderer.domElement.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    const hits = ray.intersectObject(root, true).filter((x) => x.object.isMesh && x.object.visible && (x.object.material.opacity ?? 1) > 0.3);
+    pickCb(hits.length ? hits[0].object : null, e);
+  });
 
   // Сравнение: старая версия полупрозрачным «призраком», новая — цветом
   async function compare(url) {
@@ -301,6 +369,12 @@ export function viewer3d(opts = {}) {
     renderer.dispose();
   }
 
-  el.api = { load, compare, fit, dispose, snapshot: () => renderer.domElement.toDataURL('image/png') };
+  el.api = {
+    load, compare, fit, dispose, highlight, setHidden, paint, setGhost, prepare,
+    root: () => root, onPick: (cb) => { pickCb = cb; },
+    status: (text) => { if (text) { status.style.display = ''; status.replaceChildren(h('span.spin'), text); } else status.style.display = 'none'; },
+    legend: (...items) => legend.replaceChildren(...items),
+    snapshot: () => renderer.domElement.toDataURL('image/png'),
+  };
   return el;
 }

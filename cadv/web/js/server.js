@@ -5,8 +5,8 @@ import {
   EVENT_KIND, isCurrent, debounce, themeButton,
 } from './core.js';
 import { historyGraph, aheadBehind } from './graph.js';
-import { commitPanel, modelsBlock, filesBlock, commentsBlock, diffView, view3d, modelUrl } from './commit.js';
-import { viewer3d } from './viewer.js';
+import { commitPanel, modelsBlock, filesBlock, commentsBlock, diffView, view3d } from './commit.js';
+import { workbench } from './workbench.js';
 
 const me = () => state.meta.user;
 const isAdmin = () => me() && me().role === 'admin';
@@ -386,26 +386,19 @@ route('/p/:slug', async ({ slug }, q, tok) => {
       copyBox(`git remote add origin ${project.clone_url}\ngit push -u origin --all`)));
     return;
   }
-  const hero = h('div.hero-3d');
-  const modelsEl = modelsBlock(ctx, project.default_branch, {
-    onBuilt: (r) => {
-      const ms = (r.models || []).filter((m) => !m.error && !m.native && m.files && (m.files.glb || m.files.stl));
-      const main = ms.find((m) => m.kind === 'assembly' && /frezer|main|изделие|общ/i.test(m.id + m.name)) || ms.find((m) => m.kind === 'assembly') || ms[0];
-      if (!main || hero.dataset.loaded) return;
-      hero.dataset.loaded = '1';
-      const v = viewer3d();
-      clear(hero, h('div.hero-cap', h('b', main.name), h('span.muted.mono.small', ` ${project.default_branch} · ${short(r.sha)}`), h('div.grow'), h('button.btn.sm.ghost', { onclick: () => view3d(ctx, r.sha, main) }, 'во весь экран')), v);
-      v.api.load(modelUrl(ctx, r.sha, main.id, main.files.glb ? 'glb' : 'stl'));
-    },
+  const wb = workbench(ctx, {
+    branch: q.b, sha: q.v, cmp: q.cmp, model: q.m,
+    // в адресе — только то, что отличается от «основная ветка, последняя версия»: ссылкой можно поделиться
+    onState: (x) => setQuery({ b: x.branch === project.default_branch ? null : x.branch, v: x.latest ? null : short(x.sha), cmp: x.cmp && short(x.cmp) }),
   });
+  const modelsEl = modelsBlock(ctx, project.default_branch, {});
   const tree = await api(`/api/projects/${slug}/tree?ref=${encodeURIComponent(project.default_branch)}`).catch(() => null);
   const [presence, branches] = await Promise.all([api(`/api/projects/${slug}/presence`), api(`/api/projects/${slug}/branches`)]);
   if (!isCurrent(tok)) return;
   const recentBranches = branches.branches.filter((b) => !b.default).slice(0, 5);
-  projectShell(project, 'overview', h('div.overview',
+  projectShell(project, 'overview', [wb, h('div.overview',
     h('div.ov-main',
       q.created ? h('div.card.tip', icon('zap', 16), h('div', h('b', 'Проект создан. '), 'Скачайте его в программе cadv (кнопка «Скачать» справа сверху), работайте в своей ветке и нажимайте «Сохранить и отправить».')) : null,
-      hero,
       h('div.card', h('div.card-head', h('h3', 'Спецификация', h('span.muted', { style: 'text-transform:none;letter-spacing:0;font-weight:400' }, ' · ', project.default_branch)), h('a.small', { href: `/p/${slug}/models` }, 'другие версии →')), modelsEl),
       tree && tree.readme ? h('div.card', h('h3', 'Пояснительная записка'), markdown(tree.readme)) : null),
     h('aside.ov-side',
@@ -420,7 +413,7 @@ route('/p/:slug', async ({ slug }, q, tok) => {
       recentBranches.length ? h('div.card', h('div.card-head', h('h3', 'Ветки в работе'), h('a.small', { href: `/p/${slug}/branches` }, 'все →')),
         h('table.tbl.compact', h('thead', h('tr', h('th', 'Ветка'), h('th', 'Автор'), h('th', { title: 'отстала от основной / новых версий' }, '− отст. · нов. +'), h('th', 'Когда'))),
           h('tbody', recentBranches.map((b) => h('tr', h('td', h('a.ref-pill.small', { href: `/p/${slug}/history?branch=${encodeURIComponent(b.name)}` }, b.name)), h('td.nw', b.user ? userShort(b.user) : shortName(b.author)), h('td', aheadBehind(b.vs_base)), h('td.t-time', ago(b.ts).replace(' назад', ''))))))) : null,
-      h('div.card', h('div.card-head', h('h3', 'Журнал'), h('a.small', { href: `/p/${slug}/activity` }, 'весь →')), feed({ project: slug }, { compact: true, noProject: true, limit: 8 })))));
+      h('div.card', h('div.card-head', h('h3', 'Журнал'), h('a.small', { href: `/p/${slug}/activity` }, 'весь →')), feed({ project: slug }, { compact: true, noProject: true, limit: 8 }))))]);
 });
 
 // ---- история
