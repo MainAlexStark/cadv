@@ -192,7 +192,7 @@ function eventLine(e, opts = {}) {
 
 function feed(params, opts = {}) {
   const el = h('div.feed');
-  const cols = opts.compact ? null : h('colgroup', h('col', { style: 'width:46px' }), h('col', { style: 'width:110px' }), h('col', { style: 'width:118px' }), h('col'), opts.noProject ? null : h('col', { style: 'width:150px' }));
+  const cols = opts.compact ? h('colgroup', h('col', { style: 'width:48px' }), h('col', { style: 'width:96px' }), h('col')) : h('colgroup', h('col', { style: 'width:46px' }), h('col', { style: 'width:110px' }), h('col', { style: 'width:118px' }), h('col'), opts.noProject ? null : h('col', { style: 'width:150px' }));
   const head = opts.compact ? null : h('thead', h('tr', h('th', 'Время'), h('th', 'Кто'), h('th', 'Событие'), h('th', 'Подробности'), opts.noProject ? null : h('th', 'Проект')));
   const body = h('tbody');
   const table = h('table.tbl' + (opts.compact ? '.compact.plain' : ''), cols, head, body);
