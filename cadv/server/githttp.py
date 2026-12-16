@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import tempfile
 from typing import Any
 
 from starlette.requests import Request
@@ -82,17 +83,29 @@ async def handle(request: Request, ctx: Any) -> Response:
     if project["protect_main"] and role != "admin":
         env["CADV_PROTECT"] = ctx.repo(slug).default_branch()
 
+    # Тело запроса читаем целиком до запуска ответа: StreamingResponse слушает разрыв связи через receive()
+    # и перехватывал бы куски большого push (pack обрывался, «early EOF»). Большое тело уходит во временный файл.
+    spool = tempfile.SpooledTemporaryFile(max_size=8 << 20)
+    async for chunk in request.stream():
+        spool.write(chunk)
+    spool.seek(0)
+    env["CONTENT_LENGTH"] = str(spool.seek(0, 2))
+    spool.seek(0)
+
     proc = await asyncio.create_subprocess_exec(
         "git", "http-backend", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE, env=env)
+        stderr=None, env=env)
 
     async def feed():
         try:
-            async for chunk in request.stream():
-                if chunk:
-                    proc.stdin.write(chunk)
-                    await proc.stdin.drain()
+            while True:
+                chunk = spool.read(1 << 16)
+                if not chunk:
+                    break
+                proc.stdin.write(chunk)
+                await proc.stdin.drain()
         finally:
+            spool.close()
             try:
                 proc.stdin.close()
             except Exception:  # noqa: BLE001

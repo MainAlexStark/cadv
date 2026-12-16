@@ -155,3 +155,21 @@ def test_local_app_clone_branch_push(server, tmp_path, monkeypatch):
 
     names = {b["name"] for b in admin("GET", "/api/projects/empty/branches")["branches"]}
     assert "proba" in names
+
+
+def test_big_push(server, tmp_path):
+    """Большой push (git шлёт тело кусками): pack не должен обрываться («early EOF»)."""
+    import os
+    admin = Client(server)
+    admin("POST", "/api/setup", {"login": "alex", "password": "secret123", "company": "Станкострой"})
+    url = admin("POST", "/api/projects", {"name": "Большой", "slug": "big", "template": "none"})["clone_url"]
+    work = tmp_path / "big"
+    git(tmp_path, "init", "-q", "-b", "main", str(work))
+    git(work, "config", "user.email", "a@b.c")
+    git(work, "config", "user.name", "A")
+    (work / "model.step").write_bytes(os.urandom(6 << 20))
+    git(work, "add", "-A")
+    git(work, "commit", "-qm", "большая модель")
+    r = git(work, "push", "-q", url.replace("http://", "http://alex:secret123@"), "main:main", check=False)
+    assert r.returncode == 0, r.stderr
+    assert admin("GET", "/api/projects/big")["project"]["commits"] == 1

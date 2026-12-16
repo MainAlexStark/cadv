@@ -1,7 +1,7 @@
 // Сайт компании: проекты, история, ветки, слияния, файлы, люди, активность, администрирование.
 import {
   h, icon, api, route, go, page, setShell, state, clear, avatar, userName, ago, time, dateStr, fullDate, short, toast, showError,
-  modal, confirmDialog, prompt, menu, copy, copyBox, busy, spinner, tabs, seg, markdown, nplural, plural, bytes, translit, query, setQuery,
+  userShort, shortName, modal, confirmDialog, prompt, menu, copy, copyBox, busy, spinner, tabs, seg, markdown, nplural, plural, bytes, translit, query, setQuery,
   EVENT_KIND, isCurrent, debounce,
 } from './core.js';
 import { historyGraph, aheadBehind } from './graph.js';
@@ -56,8 +56,8 @@ export function installBlock() {
   const win = `powershell -c "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm ${url}/install.ps1 | iex"`;
   const box = h('div');
   const show = (os) => clear(box, copyBox(os === 'win' ? win : mac, { big: true, msg: 'Команда скопирована — вставьте её в терминал' }),
-    h('p.muted.small', os === 'win' ? 'Откройте PowerShell (Win → «PowerShell»), вставьте команду и нажмите Enter.' : 'Откройте Терминал (⌘+Пробел → «Терминал»), вставьте команду и нажмите Enter.',
-      ' Через пару минут откроется программа cadv: войдите тем же логином, что и на сайте.'));
+    h('p.note', os === 'win' ? 'PowerShell (Win → «PowerShell») → вставить → Enter.' : 'Терминал (⌘+Пробел → «Терминал») → вставить → Enter.',
+      ' Через пару минут откроется cadv; логин тот же, что на сайте.'));
   const isWin = navigator.platform.toLowerCase().includes('win');
   show(isWin ? 'win' : 'mac');
   return h('div.install', seg([{ value: 'mac', label: 'macOS / Linux' }, { value: 'win', label: 'Windows' }], isWin ? 'win' : 'mac', show), box);
@@ -145,60 +145,79 @@ route('/invite/:token', async ({ token }) => {
 });
 
 // ---------------------------------------------------------- активность ----
-function eventLine(e, opts = {}) {
+// Журнал — таблица: время · кто · событие · подробности · проект. Подпись события — одно-два слова,
+// проект — отдельной графой (или вовсе не повторяется, если журнал уже внутри проекта).
+const JOURNAL = {
+  push: 'отправка', branch_create: 'новая ветка', branch_delete: 'ветка удалена', merge: 'слияние', merge_request: 'запрос',
+  merge_close: 'запрос закрыт', merge_reopen: 'запрос открыт', comment: 'замечание', project_create: 'новый проект',
+  project_import: 'перенос', project_update: 'настройки', project_delete: 'проект удалён', member_add: 'в проект',
+  member_remove: 'из проекта', user_add: 'новый сотрудник', user_join: 'вход по ссылке', user_disable: 'доступ закрыт',
+  user_enable: 'доступ открыт', server_setup: 'запуск сервера', download: 'скачивание', client_login: 'вход с компьютера',
+  tag: 'отметка', settings: 'настройки сервера',
+};
+const hhmm = (ts) => { const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+function eventDetails(e, opts = {}) {
   const d = e.data || {};
-  const P = e.project ? h('a.strong', { href: `/p/${e.project.slug}` }, e.project.name) : null;
   const pslug = e.project && e.project.slug;
-  const br = (b) => h('a.ref-pill.small', { href: `/p/${pslug}/history?branch=${encodeURIComponent(b)}` }, icon('branch', 11), b);
-  let what, extra = null, ic = 'activity', cls = '';
+  const br = (b) => h('a.ref-pill.small', { href: `/p/${pslug}/history?branch=${encodeURIComponent(b)}` }, b);
+  const mr = () => h('a', { href: `/p/${pslug}/merges/${d.number}` }, `№ ${d.number} «${d.title}»`);
+  const n = opts.compact ? 2 : 4;
   switch (e.kind) {
-    case 'push':
-      ic = 'upload'; cls = 'push';
-      what = ['отправил(а) ', nplural(d.count || d.commits.length, 'версию', 'версии', 'версий'), ' в ', br(d.branch), opts.noProject ? '' : [' · ', P]];
-      extra = h('ul.ev-commits', (d.commits || []).slice(0, opts.compact ? 2 : 4).map((c) => h('li', h('a.mono', { href: `/p/${pslug}/commit/${c.sha}` }, short(c.sha)), ' ', c.subject)),
-        (d.count || 0) > (opts.compact ? 2 : 4) ? h('li.muted', `и ещё ${d.count - (opts.compact ? 2 : 4)}`) : null);
-      if (d.forced) what.push(h('span.chip.warn', 'история переписана'));
-      break;
-    case 'branch_create': ic = 'branch'; what = ['создал(а) ветку ', br(d.branch), opts.noProject ? '' : [' · ', P]]; break;
-    case 'branch_delete': ic = 'trash'; what = ['удалил(а) ветку ', h('code', d.branch), opts.noProject ? '' : [' · ', P]]; break;
-    case 'merge': ic = 'merge'; cls = 'merge'; what = ['слил(а) ', br(d.source), ' → ', br(d.target), opts.noProject ? '' : [' · ', P]];
-      extra = h('div.ev-sub', h('a', { href: `/p/${pslug}/merges/${d.number}` }, `#${d.number} ${d.title}`)); break;
-    case 'merge_request': ic = 'pr'; cls = 'pr'; what = ['открыл(а) запрос на слияние ', br(d.source), ' → ', br(d.target), opts.noProject ? '' : [' · ', P]];
-      extra = h('div.ev-sub', h('a', { href: `/p/${pslug}/merges/${d.number}` }, `#${d.number} ${d.title}`)); break;
-    case 'merge_close': case 'merge_reopen': ic = 'pr'; what = [EVENT_KIND[e.kind], ' ', h('a', { href: `/p/${pslug}/merges/${d.number}` }, `#${d.number} ${d.title}`)]; break;
-    case 'comment': ic = 'chat'; what = ['прокомментировал(а) ', d.number ? h('a', { href: `/p/${pslug}/merges/${d.number}` }, `#${d.number}`) : h('a.mono', { href: `/p/${pslug}/commit/${d.sha}` }, short(d.sha)), opts.noProject ? '' : [' · ', P]];
-      extra = h('div.ev-quote', d.text); break;
-    case 'project_create': case 'project_import': ic = 'folder'; cls = 'proj'; what = [EVENT_KIND[e.kind], ' ', P || h('b', d.name)]; break;
-    case 'project_delete': ic = 'trash'; what = ['удалил(а) проект ', h('b', d.name)]; break;
-    case 'member_add': case 'member_remove': ic = 'users'; what = [EVENT_KIND[e.kind], ' ', h('a', { href: `/u/${d.login}` }, d.name), opts.noProject ? '' : [' · ', P]]; break;
-    case 'user_add': ic = 'user'; what = ['добавил(а) сотрудника ', h('a', { href: `/u/${d.login}` }, d.name)]; break;
-    case 'download': ic = 'download'; what = ['скачал(а) ', d.what === 'zip' ? `ZIP ${d.ref}` : `${d.name} (${(d.fmt || '').toUpperCase()})`, opts.noProject ? '' : [' · ', P]]; break;
-    default: what = [EVENT_KIND[e.kind] || e.kind, P ? [' ', P] : ''];
+    case 'push': return [br(d.branch), d.forced ? h('span.chip.warn', 'история переписана') : null,
+      h('ul.ev-commits', (d.commits || []).slice(0, n).map((c) => h('li', h('a.mono', { href: `/p/${pslug}/commit/${c.sha}` }, short(c.sha)), c.subject)),
+        (d.count || 0) > n ? h('li.muted', `и ещё ${d.count - n}`) : null)];
+    case 'branch_create': return br(d.branch);
+    case 'branch_delete': return h('code', d.branch);
+    case 'merge': case 'merge_request': return [br(d.source), ' → ', br(d.target), ' ', mr()];
+    case 'merge_close': case 'merge_reopen': return mr();
+    case 'comment': return [d.number ? h('a', { href: `/p/${pslug}/merges/${d.number}` }, `к № ${d.number}`) : h('a.mono', { href: `/p/${pslug}/commit/${d.sha}` }, short(d.sha)), h('div.ev-quote', d.text)];
+    case 'project_create': case 'project_import': return e.project && !opts.noProject ? (d.template && d.template !== 'none' ? h('span.muted', `шаблон ${d.template}`) : '') : h('b', d.name);
+    case 'project_delete': return h('b', d.name);
+    case 'member_add': case 'member_remove': case 'user_add': case 'user_join': case 'user_disable': case 'user_enable':
+      return d.login ? h('a', { href: `/u/${d.login}` }, d.name) : (d.name || '');
+    case 'download': return d.what === 'zip' ? `ZIP ${d.ref}` : `${d.name} (${(d.fmt || '').toUpperCase()})`;
+    default: return '';
   }
-  return h('div.event.' + cls, h('div.ev-ic', icon(ic, 14)), avatar(e.user, 28),
-    h('div.ev-body', h('div.ev-line', userName(e.user, 'кто-то'), ' ', what), extra),
-    h('div.ev-time', { title: fullDate(e.ts) }, ago(e.ts)));
+}
+
+function eventLine(e, opts = {}) {
+  const P = e.project ? h('a', { href: `/p/${e.project.slug}` }, e.project.name) : '';
+  const kind = JOURNAL[e.kind] || EVENT_KIND[e.kind] || e.kind;
+  const t = h('td.t-time', { title: fullDate(e.ts) }, opts.compact ? ago(e.ts).replace(' назад', '') : hhmm(e.ts));
+  const who = opts.ditto && opts.ditto.who ? h('td.t-who.ditto', '»') : h('td.t-who', userShort(e.user, '—'));
+  if (opts.compact) return h('tr', t, who, h('td.ev-text', h('span.muted', kind, ' '), eventDetails(e, opts)));
+  return h('tr', t, who, h('td.nw', kind), h('td.ev-text', eventDetails(e, opts)), opts.noProject ? null : opts.ditto && opts.ditto.project ? h('td.ditto', '»') : h('td', P));
 }
 
 function feed(params, opts = {}) {
   const el = h('div.feed');
+  const cols = opts.compact ? h('colgroup', h('col', { style: 'width:48px' }), h('col', { style: 'width:96px' }), h('col')) : h('colgroup', h('col', { style: 'width:46px' }), h('col', { style: 'width:110px' }), h('col', { style: 'width:118px' }), h('col'), opts.noProject ? null : h('col', { style: 'width:150px' }));
+  const head = opts.compact ? null : h('thead', h('tr', h('th', 'Время'), h('th', 'Кто'), h('th', 'Событие'), h('th', 'Подробности'), opts.noProject ? null : h('th', 'Проект')));
+  const body = h('tbody');
+  const table = h('table.tbl' + (opts.compact ? '.compact.plain' : ''), cols, head, body);
   let before = null;
+  let prev = {};
   const more = h('button.btn.block.ghost', { onclick: () => load() }, 'Показать ещё');
+  const span = opts.compact ? 3 : opts.noProject ? 4 : 5;
   async function load() {
     const qs = new URLSearchParams({ ...params, limit: opts.limit || 40, ...(before ? { before } : {}) });
     const r = await api(`/api/activity?${qs}`);
-    if (!r.events.length && !before) { clear(el, h('div.empty-state.small', icon('activity', 28), h('p', opts.empty || 'Пока ничего не происходило'))); return; }
+    if (!r.events.length && !before) { clear(el, h('div.empty-state.small', h('p', opts.empty || 'Пока ничего не происходило'))); return; }
     let lastDay = el.dataset.lastDay || '';
     for (const e of r.events) {
       const day = dateStr(e.ts);
-      if (day !== lastDay && !opts.compact) { el.insertBefore(h('div.feed-day', ago(e.ts).includes('назад') || ago(e.ts) === 'вчера' || ago(e.ts) === 'только что' ? (Date.now() / 1000 - e.ts < 86400 ? 'Сегодня' : day) : day), more); lastDay = day; }
-      el.insertBefore(eventLine(e, opts), more);
+      if (day !== lastDay) { if (!opts.compact) body.appendChild(h('tr.day', h('td', { colSpan: span }, Date.now() / 1000 - e.ts < 86400 && new Date(e.ts * 1000).getDate() === new Date().getDate() ? `Сегодня, ${day}` : day))); lastDay = day; prev = {}; }
+      // как в старых таблицах: повтор значения из строки выше — кавычками «»», а не тем же текстом
+      const who = e.user ? e.user.login : '', proj = e.project ? e.project.slug : '';
+      body.appendChild(eventLine(e, { ...opts, ditto: { who: who && who === prev.who, project: proj && proj === prev.project } }));
+      prev = { who, project: proj };
     }
     el.dataset.lastDay = lastDay;
     before = r.events.length ? r.events[r.events.length - 1].id : before;
     more.style.display = r.has_more && !opts.compact ? '' : 'none';
   }
-  el.appendChild(more);
+  el.append(table, more);
   load().catch((e) => clear(el, h('div.muted', e.message)));
   return el;
 }
@@ -213,7 +232,7 @@ route('/', async (p, q, tok) => {
     const f = filter.value.toLowerCase();
     const ps = projects.projects.filter((x) => !x.archived && (!f || x.name.toLowerCase().includes(f) || x.slug.includes(f)));
     ps.sort((a, b) => (b.mine - a.mine) || ((b.last_push || b.created) - (a.last_push || a.created)));
-    clear(list, ps.map((x) => h('a.side-project', { href: `/p/${x.slug}` }, h('span.proj-ic', x.name.slice(0, 1).toUpperCase()), h('span.grow', h('b', x.name), h('small.muted', x.last_push ? ago(x.last_push) : 'новый')))),
+    clear(list, ps.map((x) => h('a.side-project', { href: `/p/${x.slug}` }, h('span.grow', h('b', x.name), h('small', x.last_push ? ago(x.last_push).replace(' назад', '') : 'новый')))),
       !ps.length ? h('div.muted.small.pad', 'Нет проектов') : null);
   };
   filter.addEventListener('input', draw);
@@ -227,45 +246,47 @@ route('/', async (p, q, tok) => {
     h('button.icon-btn.close', { onclick: (e) => { e.currentTarget.parentElement.remove(); setQuery({ welcome: null }); } }, icon('x', 16))) : null;
   page(h('div.dash',
     h('aside.dash-left',
-      h('div.side-head', h('h3', 'Проекты'), h('a.btn.sm.primary', { href: '/new' }, icon('plus', 14), 'Новый')),
+      h('div.side-head', h('h3', 'Проекты', h('span.count', projects.projects.filter((x) => !x.archived).length)), h('a.btn.sm.ghost', { href: '/new' }, '+ новый')),
       filter, list),
     h('section.dash-main', welcome,
-      h('div.page-head', h('h2', 'Что происходит'), h('a.btn.sm.ghost', { href: '/activity' }, 'Вся активность', icon('right', 14))),
+      h('div.side-head', h('h3', 'Журнал работ'), h('a.small', { href: '/activity' }, 'весь журнал →')),
       feed({})),
     h('aside.dash-right',
-      h('div.card', h('h3', icon('monitor', 16), 'Программа cadv'), h('p.muted.small', 'Скачать проект, переключать ветки и открывать версии в Fusion, SolidWorks, КОМПАС — одной командой:'), installBlock()),
-      h('div.card', h('h3', icon('zap', 16), 'Сейчас работают'),
-        now.length ? now.map((u) => h('div.now-row', avatar(u, 28), h('div', userName(u), h('div.muted.small', h('a', { href: `/p/${u.now.project}` }, u.now.project_name), ' · ', h('span.ref-pill.small', icon('branch', 11), u.now.branch || '—'))))) : h('p.muted.small', 'Никого за программой cadv последние 15 минут')),
-      h('div.card', h('h3', icon('users', 16), 'Команда', h('span.count', users.users.length)),
-        h('div.avatars-wrap', users.users.map((u) => avatar(u, 32))),
-        isAdmin() ? h('button.btn.sm.block.ghost', { onclick: () => addUserDialog() }, icon('plus', 14), 'Добавить сотрудника') : null))));
+      h('div.card', h('h3', 'Сейчас в программе cadv'),
+        now.length ? h('table.tbl.compact.plain', h('tbody', now.map((u) => h('tr', h('td.t-who', userShort(u)), h('td', h('a', { href: `/p/${u.now.project}` }, u.now.project_name)), h('td', h('span.ref-pill.small', u.now.branch || '—'))))))
+          : h('p.note', 'никого последние 15 минут')),
+      h('div.card', h('div.card-head', h('h3', 'Сотрудники', h('span.count', users.users.length)), isAdmin() ? h('a.small', { href: '#', onclick: (e) => { e.preventDefault(); addUserDialog(); } }, '+ добавить') : null),
+        h('table.tbl.compact', h('thead', h('tr', h('th', 'Ф. И. О.'), h('th.num', { title: 'действий за 30 дней' }, '30 дн.'))),
+          h('tbody', users.users.map((u) => h('tr', h('td', userShort(u), u.role === 'admin' ? h('span.chip', 'адм.') : null, u.now ? h('span.pulse', { title: 'сейчас в программе' }) : null), h('td.num.mono', u.activity_30d || '—')))))),
+      h('div.card', h('h3', 'Программа cadv'), h('p.note', 'Скачивает проекты, переключает ветки, открывает версии в Fusion, SolidWorks, КОМПАС.'), installBlock()))));
 });
 
 // --------------------------------------------------------- проекты ----
-function projectCard(x) {
-  return h('a.project-card' + (x.archived ? '.archived' : ''), { href: `/p/${x.slug}` },
-    h('div.pc-top', h('span.proj-ic.lg', x.name.slice(0, 1).toUpperCase()), h('div.grow', h('div.pc-name', x.name, x.archived ? h('span.chip', 'в архиве') : null), h('div.muted.small.mono', x.slug))),
-    x.description ? h('p.pc-desc', x.description) : h('p.pc-desc.muted', 'Без описания'),
-    h('div.pc-foot', h('div.avatars', (x.contributors || []).map((u) => avatar({ ...u, login: null }, 22))), h('span.muted.small', x.last_push ? `обновлён ${ago(x.last_push)}` : `создан ${ago(x.created)}`)));
+function projectRow(x) {
+  return h('tr.link' + (x.archived ? '.disabled' : ''), { onclick: (e) => { if (!e.target.closest('a')) go(`/p/${x.slug}`); } },
+    h('td', h('a.strong', { href: `/p/${x.slug}` }, x.name), x.archived ? h('span.chip', 'архив') : null, x.description ? h('span.muted', ' — ', x.description) : null),
+    h('td.mono.small', x.slug),
+    h('td.small', (x.contributors || []).map((u) => shortName(u.name)).join(', ') || '—'),
+    h('td.nw.small', x.last_push ? ago(x.last_push) : h('span.muted', `создан ${ago(x.created)}`)));
 }
 
 route('/projects', async (p, q, tok) => {
   const r = await api('/api/projects');
   if (!isCurrent(tok)) return;
-  const grid = h('div.project-grid');
+  const grid = h('tbody');
   const search = h('input.input', { placeholder: 'Поиск по названию…', type: 'search' });
   let mode = 'all';
   const draw = () => {
     const f = search.value.toLowerCase();
     const ps = r.projects.filter((x) => (mode === 'mine' ? x.mine : mode === 'archived' ? x.archived : !x.archived) && (!f || (x.name + x.slug + x.description).toLowerCase().includes(f)));
-    clear(grid, ps.map(projectCard), !ps.length ? h('div.empty-state.small', icon('folder', 28), h('p', 'Проектов нет'), h('a.btn.primary', { href: '/new' }, 'Создать проект')) : null);
+    clear(grid, ps.map(projectRow), !ps.length ? h('tr', h('td', { colSpan: 4 }, h('div.empty-state.small', h('p', 'Проектов нет')))) : null);
   };
   search.addEventListener('input', draw);
   draw();
   page(h('div',
     h('div.page-head', h('h1', 'Проекты'), h('a.btn.primary', { href: '/new' }, icon('plus', 15), 'Новый проект')),
     h('div.toolbar', search, seg([{ value: 'all', label: 'Все' }, { value: 'mine', label: 'Мои' }, { value: 'archived', label: 'Архив' }], 'all', (v) => { mode = v; draw(); })),
-    grid));
+    h('table.tbl', h('thead', h('tr', h('th', 'Наименование и назначение'), h('th', 'Адрес'), h('th', 'Участники'), h('th', 'Обновлён'))), grid)));
 });
 
 route('/new', async () => {
@@ -360,7 +381,7 @@ route('/p/:slug', async ({ slug }, q, tok) => {
       if (!main || hero.dataset.loaded) return;
       hero.dataset.loaded = '1';
       const v = viewer3d();
-      clear(hero, h('div.hero-cap', h('b', main.name), h('span.muted', ` · ${project.default_branch} · ${short(r.sha)}`), h('div.grow'), h('button.btn.sm.ghost', { onclick: () => view3d(ctx, r.sha, main) }, icon('maximize', 14), 'Открыть')), v);
+      clear(hero, h('div.hero-cap', h('b', main.name), h('span.muted.mono.small', ` ${project.default_branch} · ${short(r.sha)}`), h('div.grow'), h('button.btn.sm.ghost', { onclick: () => view3d(ctx, r.sha, main) }, 'во весь экран')), v);
       v.api.load(modelUrl(ctx, r.sha, main.id, main.files.glb ? 'glb' : 'stl'));
     },
   });
@@ -372,19 +393,21 @@ route('/p/:slug', async ({ slug }, q, tok) => {
     h('div.ov-main',
       q.created ? h('div.card.tip', icon('zap', 16), h('div', h('b', 'Проект создан. '), 'Скачайте его в программе cadv (кнопка «Скачать» справа сверху), работайте в своей ветке и нажимайте «Сохранить и отправить».')) : null,
       hero,
-      h('div.card', h('div.card-head', h('h3', icon('cube', 16), 'Модели', h('span.muted.small', ` · ветка ${project.default_branch}`)), h('a.btn.sm.ghost', { href: `/p/${slug}/models` }, 'Все версии моделей', icon('right', 14))), modelsEl),
-      tree && tree.readme ? h('div.card', h('div.card-head', h('h3', icon('file', 16), 'README')), markdown(tree.readme)) : null),
+      h('div.card', h('div.card-head', h('h3', 'Спецификация', h('span.muted', { style: 'text-transform:none;letter-spacing:0;font-weight:400' }, ' · ', project.default_branch)), h('a.small', { href: `/p/${slug}/models` }, 'другие версии →')), modelsEl),
+      tree && tree.readme ? h('div.card', h('h3', 'Пояснительная записка'), markdown(tree.readme)) : null),
     h('aside.ov-side',
-      h('div.card', h('h3', 'О проекте'), project.description ? h('p', project.description) : h('p.muted', 'Без описания'),
-        h('div.stats-row', h('a', { href: `/p/${slug}/history` }, icon('history', 14), h('b', project.commits), ` ${plural(project.commits, 'версия', 'версии', 'версий')}`),
-          h('a', { href: `/p/${slug}/branches` }, icon('branch', 14), h('b', project.branches), ` ${plural(project.branches, 'ветка', 'ветки', 'веток')}`)),
-        h('div.muted.small', 'Создан ', ago(project.created), project.created_by ? [' · ', project.created_by.name] : null)),
-      h('div.card', h('h3', icon('zap', 15), 'Кто сейчас работает'),
-        presence.presence.length ? presence.presence.map((pr) => h('div.now-row', avatar(pr.user, 26), h('div', userName(pr.user), h('div.muted.small', h('span.ref-pill.small', icon('branch', 11), pr.branch || '—'), pr.dirty ? ` · ${nplural(pr.dirty, 'несохранённый файл', 'несохранённых файла', 'несохранённых файлов')}` : ' · всё сохранено')))) : h('p.muted.small', 'Никто не открывал проект в программе cadv последние 15 минут')),
-      recentBranches.length ? h('div.card', h('h3', icon('branch', 15), 'Ветки в работе'), recentBranches.map((b) => h('a.branch-mini', { href: `/p/${slug}/history?branch=${encodeURIComponent(b.name)}` }, h('span.ref-pill.small', b.name), h('span.muted.small', b.user ? b.user.name : b.author, ' · ', ago(b.ts)), aheadBehind(b.vs_base)))) : null,
-      h('div.card', h('h3', icon('users', 15), 'Участники'),
-        h('div.avatars-wrap', [...new Map([...(project.contributors || []), ...(project.members || [])].map((u) => [u.login, u])).values()].map((u) => avatar(u, 30)))),
-      h('div.card', h('div.card-head', h('h3', icon('activity', 15), 'Недавно'), h('a.small', { href: `/p/${slug}/activity` }, 'Все')), feed({ project: slug }, { compact: true, noProject: true, limit: 6 })))));
+      h('div.card', h('h3', 'Паспорт проекта'),
+        h('table.tbl.kv', h('tbody',
+          project.description ? h('tr', h('th', 'Назначение'), h('td', project.description)) : null,
+          h('tr', h('th', 'Версий'), h('td', h('a', { href: `/p/${slug}/history` }, project.commits), h('span.muted', ' · ветка по умолчанию '), h('span.ref-pill.small', project.default_branch), project.protect_main ? h('span.chip', 'защищена') : null)),
+          h('tr', h('th', 'Веток'), h('td', h('a', { href: `/p/${slug}/branches` }, project.branches), h('span.muted', ' · запросов на слияние '), h('a', { href: `/p/${slug}/merges` }, project.open_merges || 0))),
+          h('tr', h('th', 'Создан'), h('td', dateStr(project.created), project.created_by ? [', ', userShort(project.created_by)] : null)),
+          h('tr', h('th', 'Участники'), h('td', [...new Map([...(project.contributors || []), ...(project.members || [])].map((u) => [u.login || u.name, u])).values()].map((u, i) => [i ? ', ' : '', userShort(u)]))),
+          h('tr', h('th', 'Сейчас'), h('td', presence.presence.length ? presence.presence.map((pr, i) => [i ? '; ' : '', userShort(pr.user), ' ', h('span.ref-pill.small', pr.branch || '—'), pr.dirty ? h('span.chip.warn', `${pr.dirty} несохр.`) : null]) : h('span.muted', 'никого в программе cadv')))))),
+      recentBranches.length ? h('div.card', h('div.card-head', h('h3', 'Ветки в работе'), h('a.small', { href: `/p/${slug}/branches` }, 'все →')),
+        h('table.tbl.compact', h('thead', h('tr', h('th', 'Ветка'), h('th', 'Автор'), h('th', { title: 'отстала от основной / новых версий' }, '− отст. · нов. +'), h('th', 'Когда'))),
+          h('tbody', recentBranches.map((b) => h('tr', h('td', h('a.ref-pill.small', { href: `/p/${slug}/history?branch=${encodeURIComponent(b.name)}` }, b.name)), h('td.nw', b.user ? userShort(b.user) : shortName(b.author)), h('td', aheadBehind(b.vs_base)), h('td.t-time', ago(b.ts).replace(' назад', ''))))))) : null,
+      h('div.card', h('div.card-head', h('h3', 'Журнал'), h('a.small', { href: `/p/${slug}/activity` }, 'весь →')), feed({ project: slug }, { compact: true, noProject: true, limit: 8 })))));
 });
 
 // ---- история
@@ -442,15 +465,17 @@ route('/p/:slug/branches', async ({ slug }, q, tok) => {
   const project = await loadProject(slug);
   const r = await api(`/api/projects/${slug}/branches`);
   if (!isCurrent(tok)) return;
-  const rows = r.branches.map((b) => h('div.branch-row' + (b.default ? '.default' : ''),
-    h('div.br-name', h('a.ref-pill', { href: `/p/${slug}/history?branch=${encodeURIComponent(b.name)}` }, icon('branch', 12), b.name), b.default ? h('span.chip', 'основная') : null,
-      b.working && b.working.length ? h('span.working', { title: 'Сейчас работают в программе cadv' }, b.working.map((u) => avatar(u, 20)), h('span.pulse')) : null),
-    h('div.br-last', avatar(b.user, 22, b.author), h('div', h('a.br-subj', { href: `/p/${slug}/commit/${b.sha}` }, b.subject), h('div.muted.small', b.user ? b.user.name : b.author, ' · ', time(b.ts), b.pushed_by && b.pushed_by.login !== (b.user && b.user.login) ? ` · отправил(а) ${b.pushed_by.name}` : ''))),
-    h('div.br-ab', b.default ? h('span.muted.small', '—') : aheadBehind(b.vs_base)),
-    h('div.br-actions',
-      b.merge ? h('a.btn.sm', { href: `/p/${slug}/merges/${b.merge.number}` }, icon('pr', 14), `#${b.merge.number}`) :
-        !b.default && project.role !== 'read' && b.vs_base.ahead ? h('a.btn.sm', { href: `/p/${slug}/merges/new?source=${encodeURIComponent(b.name)}` }, icon('pr', 14), 'Запрос на слияние') : null,
-      h('button.icon-btn', {
+  const rows = r.branches.map((b) => h('tr' + (b.default ? '.sel' : ''),
+    h('td.nw', h('a.ref-pill' + (b.default ? '.head' : ''), { href: `/p/${slug}/history?branch=${encodeURIComponent(b.name)}` }, b.name),
+      b.working && b.working.length ? h('span.working', { title: 'Сейчас работают в программе cadv' }, h('span.pulse'), b.working.map((u) => shortName(u.name)).join(', ')) : null),
+    h('td', h('a', { href: `/p/${slug}/commit/${b.sha}` }, b.subject)),
+    h('td.nw', b.user ? userShort(b.user) : shortName(b.author), b.pushed_by && b.pushed_by.login !== (b.user && b.user.login) ? h('span.chip', { title: `отправил(а) ${b.pushed_by.name}` }, `отпр. ${shortName(b.pushed_by.name)}`) : null),
+    h('td.t-time', { title: fullDate(b.ts) }, ago(b.ts).replace(' назад', '')),
+    h('td', b.default ? h('span.muted.small', 'основная') : aheadBehind(b.vs_base)),
+    h('td.nw.right',
+      b.merge ? h('a', { href: `/p/${slug}/merges/${b.merge.number}` }, `№ ${b.merge.number}`) :
+        !b.default && project.role !== 'read' && b.vs_base.ahead ? h('a.small', { href: `/p/${slug}/merges/new?source=${encodeURIComponent(b.name)}` }, 'слить…') : null,
+      h('button.icon-btn.xs', {
         onclick: (e) => menu(e.currentTarget, [
           { label: 'История ветки', icon: 'history', onclick: () => go(`/p/${slug}/history?branch=${encodeURIComponent(b.name)}`) },
           { label: 'Сравнить с основной', icon: 'layers', onclick: () => go(`/p/${slug}/compare?base=${r.default_branch}&head=${encodeURIComponent(b.name)}`) },
@@ -459,11 +484,11 @@ route('/p/:slug/branches', async ({ slug }, q, tok) => {
           !b.default && project.role !== 'read' ? 'sep' : null,
           !b.default && project.role !== 'read' ? { label: 'Удалить ветку', icon: 'trash', danger: true, onclick: async () => { if (await confirmDialog('Удалить ветку?', `Ветка «${b.name}» исчезнет с сервера. Версии, уже слитые в другие ветки, останутся.`, 'Удалить', true)) { try { await api(`/api/projects/${slug}/branches/${encodeURIComponent(b.name)}`, { method: 'DELETE' }); toast('Ветка удалена'); go(location.pathname, true); } catch (e2) { showError(e2); } } } } : null,
         ], { alignRight: true }),
-      }, icon('more', 16)))));
+      }, icon('more', 14)))));
   projectShell(project, 'branches', h('div',
-    h('div.page-head', h('h2', nplural(r.branches.length, 'ветка', 'ветки', 'веток')), project.role !== 'read' ? h('button.btn', { onclick: () => createBranchFrom(project, r.default_branch) }, icon('plus', 14), 'Новая ветка') : null),
-    h('p.muted', 'Ветка — отдельная линия работы: пробуйте варианты, не мешая основной версии. Полоски показывают, на сколько версий ветка ', h('b', 'отстала'), ' от основной и сколько в ней ', h('b', 'нового'), '.'),
-    h('div.card.flush', h('div.branch-table', rows))));
+    h('table.tbl.branch-table', h('thead', h('tr', h('th', 'Ветка'), h('th', 'Последняя версия'), h('th', 'Автор'), h('th', 'Когда'), h('th', { title: 'на сколько версий ветка отстала от основной и сколько в ней нового' }, '− отстала · новых +'), h('th.right', project.role !== 'read' ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); createBranchFrom(project, r.default_branch); } }, '+ ветка') : ''))),
+      h('tbody', rows)),
+    h('p.fn', 'Ветка — отдельная линия работы: варианты пробуют, не мешая основной. Полосы: слева — отставание от основной, справа (красным) — новые версии ветки.')));
 });
 
 // ---- сравнение
@@ -498,13 +523,14 @@ route('/p/:slug/merges', async ({ slug }, q, tok) => {
   if (!isCurrent(tok)) return;
   const c = r.counts || {};
   projectShell(project, 'merges', h('div',
-    h('div.page-head', h('h2', 'Запросы на слияние'), project.role !== 'read' ? h('a.btn.primary', { href: `/p/${slug}/merges/new` }, icon('plus', 14), 'Новый запрос') : null),
-    h('p.muted', 'Запрос на слияние — предложение перенести работу из ветки в основную. Коллеги смотрят изменённые модели в 3D, обсуждают, и кто-то нажимает «Слить».'),
-    h('div.toolbar', seg([{ value: 'open', label: `Открытые ${c.open || 0}` }, { value: 'merged', label: `Слитые ${c.merged || 0}` }, { value: 'closed', label: `Закрытые ${c.closed || 0}` }], st, (v) => go(`/p/${slug}/merges?state=${v}`))),
-    h('div.card.flush', r.merges.length ? r.merges.map((m) => h('a.mr-row', { href: `/p/${slug}/merges/${m.number}` },
-      h('span.mr-ic.' + m.state, icon(m.state === 'merged' ? 'merge' : 'pr', 16)),
-      h('div.grow', h('div.mr-title', m.title), h('div.muted.small', `#${m.number} · `, m.author ? m.author.name : '', ' · ', ago(m.created), ' · ', h('span.ref-pill.small', m.source), ' → ', h('span.ref-pill.small', m.target))),
-      avatar(m.author, 24))) : h('div.empty-state.small', icon('pr', 28), h('p', st === 'open' ? 'Открытых запросов нет' : 'Пусто')))));
+    h('div.toolbar', project.role !== 'read' ? h('a.btn.primary.sm', { href: `/p/${slug}/merges/new` }, '+ запрос') : null, seg([{ value: 'open', label: `Открытые ${c.open || 0}` }, { value: 'merged', label: `Слитые ${c.merged || 0}` }, { value: 'closed', label: `Закрытые ${c.closed || 0}` }], st, (v) => go(`/p/${slug}/merges?state=${v}`)),
+      h('span.note', 'Запрос — предложение перенести работу ветки в основную: смотрят модели в 3D, обсуждают, сливают.')),
+    r.merges.length ? h('table.tbl', h('thead', h('tr', h('th.num', '№'), h('th', 'Предложение'), h('th', 'Из ветки → в ветку'), h('th', 'Автор'), h('th', 'Открыт'))),
+      h('tbody', r.merges.map((m) => h('tr.link', { onclick: () => go(`/p/${slug}/merges/${m.number}`) },
+        h('td.num.mono', m.number), h('td', h('a', { href: `/p/${slug}/merges/${m.number}` }, m.title)),
+        h('td.nw', h('span.ref-pill.small', m.source), ' → ', h('span.ref-pill.small', m.target)),
+        h('td.nw', userShort(m.author)), h('td.t-time', { title: fullDate(m.created) }, ago(m.created).replace(' назад', '')))))) :
+      h('div.empty-state.small', h('p', st === 'open' ? 'Открытых запросов нет' : 'Пусто'))));
 });
 
 route('/p/:slug/merges/new', async ({ slug }, q, tok) => {
@@ -579,18 +605,18 @@ route('/p/:slug/merges/:n', async ({ slug, n }, q, tok) => {
     { id: 'files', label: 'Файлы', icon: 'file', href: `?tab=files`, count: (r.files || []).length },
   ], tab);
   if (tab === 'talk') {
-    content.append(h('div.comment.op', avatar(r.author, 32), h('div.comment-body', h('div.comment-head', userName(r.author), h('span.muted', ' · ', ago(r.created))), r.body ? markdown(r.body) : h('p.muted', 'Без описания'))),
+    content.append(h('div.comment.op', h('div.comment-body', h('div.comment-head', userShort(r.author), h('div.muted.small', ago(r.created))), r.body ? markdown(r.body) : h('p.muted', 'Без описания'))),
       commentsBlock(ctx, `/api/projects/${slug}/merges/${n}/comments`, r.comments || []), box);
   } else if (tab === 'models') {
     content.append((r.affected || []).length ? modelsBlock(ctx, r.head_sha, { affected: r.affected, geometry: r.models && r.models.geometry, onlyAffected: true, prevSha: r.base_sha }) : h('p.muted', 'Модели не менялись'));
   } else if (tab === 'commits') {
-    content.append(h('div.card.flush', (r.commits || []).map((c) => h('a.commit-line', { href: `/p/${slug}/commit/${c.sha}` }, avatar(c.user, 22, c.author), h('span.grow', c.subject), h('span.muted.small', c.user ? c.user.name : c.author, ' · ', ago(c.ts)), h('code.muted', short(c.sha))))));
+    content.append(h('div.card.flush', (r.commits || []).map((c) => h('a.commit-line', { href: `/p/${slug}/commit/${c.sha}` }, h('code.muted', short(c.sha)), h('span.grow', c.subject), h('span.muted.small', c.user ? shortName(c.user.name) : shortName(c.author), ' · ', ago(c.ts))))));
   } else {
     content.append(filesBlock(ctx, r.files || [], r.base_sha, r.head_sha));
   }
   projectShell(project, 'merges', h('div.mr-page',
-    h('div.mr-head', h('h1', r.title, h('span.muted', ` #${r.number}`)),
-      h('div.mr-sub', h('span.state-badge.' + r.state, icon(r.state === 'merged' ? 'merge' : 'pr', 14), stLabel), userName(r.author), ' предлагает слить ', h('span.ref-pill', r.source), ' в ', h('span.ref-pill', r.target),
+    h('div.mr-head', h('h1', h('span.red', `№ ${r.number}. `), r.title),
+      h('div.mr-sub', h('span.state-badge.' + r.state, stLabel), userShort(r.author), ': ', h('span.ref-pill', r.source), ' → ', h('span.ref-pill', r.target),
         r.state === 'merged' ? [' · слил(а) ', userName(r.merged_by), ' ', ago(r.merged_at)] : null, h('div.grow'), actions)),
     t, content));
 });
@@ -614,8 +640,8 @@ route('/p/:slug/models', async ({ slug }, q, tok) => {
   });
   projectShell(project, 'models', h('div',
     h('div.page-head', h('h2', 'Модели'), h('div.row-gap', h('span.muted', 'Ветка или версия'), sel)),
-    h('p.muted', 'Каждая версия на сервере выгружается в STEP — его открывают Fusion, SolidWorks, КОМПАС, Inventor, FreeCAD. 3D можно посмотреть прямо здесь.'),
-    h('div.card', block)));
+    block,
+    h('p.fn', 'Каждая версия на сервере выгружается в STEP (Fusion, SolidWorks, КОМПАС, Inventor, FreeCAD). Наименование — посмотреть в 3D. Габарит — X × Y × Z, мм.')));
 });
 
 // ---- файлы
@@ -734,12 +760,13 @@ route('/people', async (p, q, tok) => {
   const r = await api('/api/users');
   if (!isCurrent(tok)) return;
   page(h('div',
-    h('div.page-head', h('h1', 'Команда'), isAdmin() ? h('button.btn.primary', { onclick: () => addUserDialog() }, icon('plus', 14), 'Добавить сотрудника') : null),
-    h('div.people-grid', r.users.map((u) => h('a.person-card', { href: `/u/${u.login}` },
-      avatar({ ...u, login: null }, 48),
-      h('div.grow', h('b', u.name), h('div.muted.small', u.login, u.role === 'admin' ? ' · администратор' : '', u.invite_pending ? ' · ждёт входа' : ''),
-        u.now ? h('div.small.now-line', h('span.pulse'), ' в ', u.now.project_name, ' · ', u.now.branch) : h('div.muted.small', u.last_activity ? `последняя работа ${ago(u.last_activity)}` : u.last_seen ? `заходил(а) ${ago(u.last_seen)}` : 'ещё не заходил(а)')),
-      h('div.pc-num', h('b', u.activity_30d), h('small.muted', 'за 30 дней')))))));
+    h('div.page-head', h('h1', 'Команда'), isAdmin() ? h('button.btn.sm', { onclick: () => addUserDialog() }, '+ сотрудник') : null),
+    h('table.tbl', h('thead', h('tr', h('th', 'Ф. И. О.'), h('th', 'Логин'), h('th', 'Роль'), h('th', 'Сейчас / последняя работа'), h('th.num', 'Действий за 30 дн.'))),
+      h('tbody', r.users.map((u) => h('tr.link', { onclick: (e) => { if (!e.target.closest('a')) go(`/u/${u.login}`); } },
+        h('td', h('a', { href: `/u/${u.login}` }, u.name)), h('td.mono.small', u.login),
+        h('td.small', u.role === 'admin' ? 'администратор' : 'сотрудник', u.invite_pending ? h('span.chip.warn', 'ждёт входа') : null),
+        h('td.small', u.now ? h('span.now-line', h('span.pulse'), ' ', u.now.project_name, ' · ', h('span.ref-pill.small', u.now.branch)) : h('span.muted', u.last_activity ? ago(u.last_activity) : u.last_seen ? `заходил(а) ${ago(u.last_seen)}` : 'ещё не заходил(а)')),
+        h('td.num.mono', u.activity_30d || '—')))))));
 });
 
 function heatmap(days) {
@@ -847,18 +874,23 @@ route('/admin', async (p, q, tok) => {
   if (tab === 'overview') {
     const s = await api('/api/stats');
     if (!isCurrent(tok)) return;
-    const stat = (n, l, ic, href) => h('a.stat-card', { href }, icon(ic, 20), h('b', n), h('span', l));
     body = h('div',
-      h('div.stat-grid', stat(s.users, plural(s.users, 'сотрудник', 'сотрудника', 'сотрудников'), 'users', '/admin?tab=users'), stat(s.projects, plural(s.projects, 'проект', 'проекта', 'проектов'), 'folder', '/admin?tab=projects'),
-        stat(s.active_today, 'работали сегодня', 'zap', '/activity'), stat(s.pushes_week, 'отправок за неделю', 'upload', '/activity?kind=push'),
-        stat(bytes(s.storage), 'хранилище проектов', 'box', '/admin?tab=projects'), stat(bytes(s.cache), 'STEP и 3D версий', 'cube', '/admin?tab=projects')),
+      h('table.tbl.stat-line', h('thead', h('tr', ['Сотрудников', 'Проектов', 'Работали сегодня', 'Отправок за неделю', 'Хранилище', 'STEP и 3D'].map((t) => h('th', t)))),
+        h('tbody', h('tr',
+          h('td', h('a', { href: '/admin?tab=users' }, h('b', s.users))), h('td', h('a', { href: '/admin?tab=projects' }, h('b', s.projects))),
+          h('td', h('a', { href: '/activity' }, h('b', s.active_today))), h('td', h('a', { href: '/activity?kind=push' }, h('b', s.pushes_week))),
+          h('td', h('b', bytes(s.storage))), h('td', h('b', bytes(s.cache)))))),
       h('div.grid2.top',
-        h('div.card', h('h3', icon('zap', 15), 'Быстрые действия'),
-          h('button.btn.block', { onclick: () => addUserDialog() }, icon('user', 15), 'Добавить сотрудника'),
-          h('a.btn.block', { href: '/new' }, icon('folder', 15), 'Создать проект'),
-          h('button.btn.block', { onclick: () => installDialog() }, icon('monitor', 15), 'Команда установки для сотрудников')),
-        h('div.card', h('h3', icon('cube', 15), 'Выгрузка моделей'), s.builds.length ? s.builds.map((b) => h('div.build-row', h('span.build-dot.' + (b.status === 'done' ? 'ok' : b.status === 'failed' ? 'err' : 'busy')), h('a', { href: `/p/${b.slug}/commit/${b.sha}` }, b.slug, ' ', h('code', short(b.sha))), h('span.muted.small', { title: b.error || '' }, { done: 'готово', failed: 'ошибка', building: 'строится', queued: 'в очереди' }[b.status], b.seconds ? ` · ${Math.round(b.seconds)} с` : ''))) : h('p.muted.small', 'Пока не было'))),
-      h('p.muted.small', `cadv ${s.version}`));
+        h('div.card', h('h3', 'Выгрузка моделей'), s.builds.length ? h('table.tbl.compact', h('thead', h('tr', h('th', 'Проект'), h('th', 'Версия'), h('th', 'Состояние'), h('th.num', 'Время, с'))),
+          h('tbody', s.builds.map((b, i) => h('tr', i && s.builds[i - 1].slug === b.slug ? h('td.ditto', '»') : h('td', b.slug), h('td', h('a.mono', { href: `/p/${b.slug}/commit/${b.sha}` }, short(b.sha))),
+            h('td', { title: b.error || '' }, h('span.build-dot.' + (b.status === 'done' ? 'ok' : b.status === 'failed' ? 'err' : 'busy')), ' ', { done: 'готово', failed: 'ошибка', building: 'строится', queued: 'в очереди' }[b.status]),
+            h('td.num.mono', b.seconds ? Math.round(b.seconds) : '—'))))) : h('p.note', 'Пока не было')),
+        h('div.card', h('h3', 'Действия'),
+          h('table.tbl.plain.compact', h('tbody',
+            h('tr', h('td', h('a', { href: '#', onclick: (e) => { e.preventDefault(); addUserDialog(); } }, 'Добавить сотрудника')), h('td.muted', 'ссылка-приглашение на 7 дней')),
+            h('tr', h('td', h('a', { href: '/new' }, 'Создать проект')), h('td.muted', 'пустой, build123d или изделие cadv')),
+            h('tr', h('td', h('a', { href: '#', onclick: (e) => { e.preventDefault(); installDialog(); } }, 'Команда установки')), h('td.muted', 'программа cadv для сотрудников')))))),
+      h('p.fn', `cadv ${s.version}`));
   } else if (tab === 'users') {
     const r = await api('/api/users');
     if (!isCurrent(tok)) return;

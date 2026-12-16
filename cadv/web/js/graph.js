@@ -1,12 +1,13 @@
 // Интерактивное дерево истории: ветки дорожками, слияния дугами, выбор версии, подсветка ветки,
 // поиск, сравнение двух версий, меню действий по правой кнопке.
-import { h, icon, avatar, ago, fullDate, short, clear, contextAt, debounce, state } from './core.js';
+import { h, icon, avatar, shortName, ago, fullDate, short, clear, contextAt, debounce, state } from './core.js';
 
-const ROW = 40;
-const LANE = 18;
-const PAD = 14;
-const R = 5.5;
-export const LANE_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#0ea5e9', '#8b5cf6', '#ef4444', '#14b8a6', '#f97316', '#84cc16', '#06b6d4', '#a855f7'];
+const ROW = 26;   // = высота строки .g-row в app.css
+const LANE = 14;
+const PAD = 11;
+const R = 3.6;
+// краски дорожек: чёрная, красная и приглушённые типографские — как вторая-третья краска в справочнике
+export const LANE_COLORS = ['#1d1a15', '#a8231b', '#24407a', '#9a6a12', '#2e5a34', '#6b3a5e', '#5a6470', '#7a2f12'];
 
 // Раскладка по дорожкам: каждой версии — колонка, линии к родителям.
 export function layout(commits) {
@@ -143,8 +144,8 @@ export function historyGraph(opts) {
         h('div.g-msg', pills, c.parents.length > 1 ? h('span.merge-ic', { title: 'Слияние веток' }, icon('merge', 13)) : null,
           h('span.g-subject', c.subject),
           build === 'done' ? h('span.build-dot.ok', { title: '3D и STEP готовы' }) : build === 'building' || build === 'queued' ? h('span.build-dot.busy', { title: 'Выгружаются модели' }) : null),
-        h('div.g-author', avatar(c.user || null, 20, c.author), h('span', c.user ? c.user.name : c.author)),
-        h('div.g-date', { title: fullDate(c.ts) }, ago(c.ts)),
+        h('div.g-author', { title: c.user ? c.user.name : c.author }, h('span', shortName(c.user ? c.user.name : c.author))),
+        h('div.g-date', { title: fullDate(c.ts) }, ago(c.ts).replace(' назад', '')),
         h('div.g-sha', short(c.sha)));
     }
     row.addEventListener('click', () => click(c));

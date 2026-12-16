@@ -327,7 +327,7 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
         return resp
 
     def company() -> dict[str, Any]:
-        return {"name": db.setting("company", "cadv"), "accent": db.setting("accent", "#4f46e5"),
+        return {"name": db.setting("company", "cadv"), "accent": db.setting("accent", "#a8231b"),
                 "allow_create": db.setting("members_create_projects", True)}
 
     # ------------------------------------------------------------ meta ----

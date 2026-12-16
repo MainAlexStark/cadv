@@ -1,5 +1,5 @@
 // Общие блоки: подробности версии, список моделей с открытием в CAD, файлы и различия.
-import { h, icon, api, avatar, userName, ago, fullDate, short, clear, toast, showError, modal, menu, copy, busy, spinner, markdown, nplural, state, bytes } from './core.js';
+import { h, icon, api, avatar, userName, userShort, ago, fullDate, short, clear, toast, showError, modal, menu, copy, busy, spinner, markdown, nplural, state, bytes } from './core.js';
 import { viewer3d } from './viewer.js';
 
 const KIND_ICON = { assembly: 'layers', part: 'cube', vendor: 'box', script: 'terminal', file: 'file' };
@@ -31,13 +31,13 @@ export function openButton(ctx, sha, m, opts = {}) {
     const main = h('button.btn.sm' + (opts.primary ? '.primary' : ''), {
       title: def ? `Открыть в ${def}` : 'Открыть программой по умолчанию для STEP',
       onclick: (e) => openInCad(ctx, sha, m, ctx.defaultApp, e.currentTarget),
-    }, icon('external', 14), opts.compact ? 'Открыть' : def ? `Открыть в ${def}` : 'Открыть в CAD');
-    const more = h('button.btn.sm.caret' + (opts.primary ? '.primary' : ''), { title: 'Выбрать программу или формат', onclick: (e) => appMenu(ctx, sha, m, e.currentTarget) }, icon('down', 14));
+    }, opts.compact ? 'Открыть' : def ? `Открыть в ${def}` : 'Открыть в CAD');
+    const more = h('button.btn.sm.caret' + (opts.primary ? '.primary' : ''), { title: 'Выбрать программу или формат', onclick: (e) => appMenu(ctx, sha, m, e.currentTarget) }, '▾');
     return h('div.btn-group', main, more);
   }
   const fmt = m.native ? 'original' : 'step';
-  const main = h('a.btn.sm' + (opts.primary ? '.primary' : ''), { href: modelUrl(ctx, sha, m.id, fmt), download: '', title: 'Скачать и открыть в Fusion, SolidWorks, КОМПАС…' }, icon('download', 14), m.native ? `Скачать .${m.ext}` : 'STEP');
-  const more = h('button.btn.sm.caret' + (opts.primary ? '.primary' : ''), { title: 'Другие форматы', onclick: (e) => appMenu(ctx, sha, m, e.currentTarget) }, icon('down', 14));
+  const main = h('a.btn.sm' + (opts.primary ? '.primary' : ''), { href: modelUrl(ctx, sha, m.id, fmt), download: '', title: 'Скачать и открыть в Fusion, SolidWorks, КОМПАС…' }, m.native ? `.${m.ext}` : 'STEP');
+  const more = h('button.btn.sm.caret' + (opts.primary ? '.primary' : ''), { title: 'Другие форматы', onclick: (e) => appMenu(ctx, sha, m, e.currentTarget) }, '▾');
   return h('div.btn-group', main, more);
 }
 
@@ -123,25 +123,33 @@ export function modelsBlock(ctx, sha, opts = {}) {
     if (opts.onlyAffected) list = models.filter((m) => aff.has(m.id) || (opts.geometry && opts.geometry[m.id] && opts.geometry[m.id] !== 'same'));
     const groups = new Map();
     for (const m of list) { const g = m.group || 'Модели'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(m); }
-    const blocks = [];
+    // Спецификация (по образцу ГОСТ 2.106): раздел — строкой-рубрикой, вид модели не повторяется в каждой строке
+    const fromFallback = !r.models;
+    const hasMat = list.some((m) => m.material);
+    const hasSrc = list.some((m) => m.source && m.kind !== 'part' && m.kind !== 'vendor');
+    const cols = 4 + (hasMat ? 1 : 0) + (hasSrc ? 1 : 0) + 1;
+    const rows = [];
+    let pos = 0;
     for (const [g, ms] of groups) {
-      blocks.push(h('div.model-group', h('div.model-group-title', g, h('span.count', ms.length)),
-        ms.map((m) => {
-          const geo = opts.geometry && opts.geometry[m.id];
-          const fromFallback = !r.models;
-          const canView = !m.native && !m.error && !fromFallback && (m.files && (m.files.glb || m.files.stl));
-          return h('div.model-row' + (aff.has(m.id) ? '.affected' : ''),
-            h('div.model-ic.' + m.kind, icon(KIND_ICON[m.kind] || 'cube', 16)),
-            h('div.model-main', { onclick: canView ? () => view3d(ctx, real, m, opts.prevSha) : null, class: canView ? 'clickable' : '' },
-              h('div.model-name', m.number ? h('code.pn', m.number) : null, h('span', m.name)),
-              h('div.model-meta', KIND_LABEL[m.kind], m.native ? ` · ${m.app || m.ext}` : '', bbox(m) ? ` · ${bbox(m)}` : '', m.material ? ` · ${m.material}` : '', m.source && m.kind !== 'part' && m.kind !== 'vendor' ? h('span.mono', ` · ${m.source}`) : '')),
-            h('div.model-tags',
-              geo && GEO[geo] && geo !== 'same' ? h('span.chip.' + GEO[geo][1], GEO[geo][0]) : aff.has(m.id) ? h('span.chip.chg', { title: 'Изменились исходники модели' }, 'затронута') : null),
-            h('div.model-actions',
-              canView ? h('button.btn.sm.ghost', { onclick: () => view3d(ctx, real, m, opts.prevSha), title: 'Посмотреть в 3D' }, icon('eye', 14), '3D') : null,
-              fromFallback ? null : openButton(ctx, real, m, { compact: true })));
-        })));
+      if (groups.size > 1 || g !== 'Модели') rows.push(h('tr.grp', h('td', { colSpan: cols }, g, h('span.count', ms.length))));
+      for (const m of ms) {
+        pos += 1;
+        const geo = opts.geometry && opts.geometry[m.id];
+        const canView = !m.native && !m.error && !fromFallback && (m.files && (m.files.glb || m.files.stl));
+        const mark = geo && GEO[geo] && geo !== 'same' ? h('span.chip.' + GEO[geo][1], GEO[geo][0]) : aff.has(m.id) ? h('span.chip.chg', { title: 'Изменились исходники модели' }, 'затронута') : null;
+        rows.push(h('tr' + (aff.has(m.id) ? '.affected' : ''),
+          h('td.pos', pos),
+          h('td.pn', m.number || ''),
+          h('td.nm', { onclick: canView ? () => view3d(ctx, real, m, opts.prevSha) : null, class: canView ? 'clickable' : '', title: canView ? 'посмотреть в 3D' : '' },
+            m.name, m.native ? h('span.muted', ` (${m.app || m.ext})`) : null, groups.size === 1 && g === 'Модели' && m.kind !== 'file' ? h('span.muted', `, ${KIND_LABEL[m.kind]}`) : null, mark),
+          h('td.dim', bbox(m) ? bbox(m).replace(' мм', '') : '—'),
+          hasMat ? h('td.mat', m.material || '—') : null,
+          hasSrc ? h('td.src', { title: m.source || '' }, m.source && m.kind !== 'part' && m.kind !== 'vendor' ? m.source : '') : null,
+          h('td.act', canView ? h('button.btn.sm.ghost', { onclick: () => view3d(ctx, real, m, opts.prevSha), title: 'Посмотреть в 3D' }, '3D') : null, fromFallback ? null : openButton(ctx, real, m, { compact: true }))));
+      }
     }
+    const blocks = h('table.tbl.spec', h('thead', h('tr', h('th.num', 'Поз.'), h('th', 'Обозначение'), h('th', 'Наименование'), h('th.num', 'Габарит, мм'), hasMat ? h('th.mat', 'Материал') : null, hasSrc ? h('th.src', 'Исходник') : null, h('th'))),
+      h('tbody', rows));
     clear(el, top, blocks);
   }
   el.appendChild(spinner('Ищу модели…'));
@@ -221,15 +229,15 @@ export function commitPanel(ctx, sha, opts = {}) {
       h('div.commit-head',
         h('h2.commit-title', c.subject),
         lines ? h('pre.commit-body', lines) : null,
-        h('div.commit-meta', avatar(c.user, 22, c.author), userName(c.user, c.author), h('span.muted', ' сохранил(а) ', h('time', { title: fullDate(c.ts) }, ago(c.ts))),
+        h('div.commit-meta', userName(c.user, c.author), h('span.muted', ' · ', h('time', { title: fullDate(c.ts) }, ago(c.ts))),
           h('span.sha-chip', { title: 'Номер версии — нажмите, чтобы скопировать', onclick: () => copy(c.sha, 'Номер версии скопирован') }, icon('commit', 13), short(c.sha))),
         c.parents.length > 1 ? h('div.muted.small', icon('merge', 13), ' Слияние версий ', c.parents.map((p) => h('code', short(p))).reduce((a2, x2, i) => (i ? [...a2, ' и ', x2] : [x2]), [])) : null,
         branchesEl,
         actions.length ? h('div.commit-actions', actions) : null),
-      h('div.section-title', icon('cube', 15), changedModels.size ? `Затронутые модели · ${changedModels.size}` : 'Модели'),
+      h('div.section-title', icon('cube', 15), changedModels.size ? 'Затронутые модели' : 'Модели', changedModels.size ? h('span.count', changedModels.size) : null),
       changedModels.size ? modelsBlock(ctx, c.sha, { affected: [...changedModels], geometry: geo, onlyAffected: true, prevSha: parent }) : h('div.muted.small.pad', 'Изменения не затрагивают модели'),
       allModels,
-      h('div.section-title', icon('file', 15), `Файлы · ${c.files.length}`, h('span.stat', ' ', h('span.plus', `+${c.files.reduce((s, f) => s + (f.additions || 0), 0)}`), ' ', h('span.minus', `−${c.files.reduce((s, f) => s + (f.deletions || 0), 0)}`))),
+      h('div.section-title', icon('file', 15), 'Файлы', h('span.count', c.files.length), h('span.stat', ' ', h('span.plus', `+${c.files.reduce((s, f) => s + (f.additions || 0), 0)}`), ' ', h('span.minus', `−${c.files.reduce((s, f) => s + (f.deletions || 0), 0)}`))),
       filesBlock(ctx, c.files, parent || null, c.sha),
       comments);
   })();
@@ -238,7 +246,7 @@ export function commitPanel(ctx, sha, opts = {}) {
 
 export function commentsBlock(ctx, url, comments) {
   const list = h('div.comments');
-  const drawList = (cs) => clear(list, cs.map((c) => h('div.comment', avatar(c.user, 28), h('div.comment-body', h('div.comment-head', userName(c.user), h('span.muted', ' · ', ago(c.ts))), markdown(c.body)))));
+  const drawList = (cs) => clear(list, cs.map((c) => h('div.comment', h('div.comment-body', h('div.comment-head', userShort(c.user), h('div.muted.small', { title: fullDate(c.ts) }, ago(c.ts))), markdown(c.body)))));
   drawList(comments);
   if (state.mode !== 'server') return comments.length ? h('div', h('div.section-title', icon('chat', 15), 'Обсуждение'), list) : null;
   const ta = h('textarea.input', { rows: 3, placeholder: 'Комментарий: что проверить, что не так, вопрос коллеге… (поддерживается Markdown)' });
