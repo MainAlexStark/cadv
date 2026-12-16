@@ -338,9 +338,18 @@ def _summary(shape) -> dict[str, Any]:
 
 
 def export(src: Path, store: Path, index_path: Path | None = None, only: list[str] | None = None,
-           formats: tuple[str, ...] = FORMATS, log=print) -> dict[str, Any]:
+           formats: tuple[str, ...] = FORMATS, log=print, progress=None, retry: bool = False) -> dict[str, Any]:
     """Выгрузить модели папки src. Файлы — store/<ключ исходников>/model.{step,glb,…}: неизменённая
-    модель другой версии берётся готовой. index_path (по умолчанию store/index.json) — сводка версии."""
+    модель другой версии берётся готовой. index_path (по умолчанию store/index.json) — сводка версии.
+    progress(event) — ход сборки: {"event": "plan"|"start"|"done", ...}; retry — заново строить модели,
+    которые с теми же исходниками уже падали."""
+    def emit(**ev):
+        if progress:
+            try:
+                progress(ev)
+            except Exception:  # noqa: BLE001
+                pass
+
     src, store = Path(src), Path(store)
     store.mkdir(parents=True, exist_ok=True)
     index_path = Path(index_path) if index_path else store / "index.json"
@@ -348,6 +357,7 @@ def export(src: Path, store: Path, index_path: Path | None = None, only: list[st
     models = discover(src)
     files = [p.relative_to(src).as_posix() for p in _walk_all(src)]
     state: dict[str, Any] = {}
+    todo: list[dict[str, Any]] = []
     for m in models:
         m["dir"] = source_key(src, m, files)
         mdir = store / m["dir"]
@@ -360,10 +370,19 @@ def export(src: Path, store: Path, index_path: Path | None = None, only: list[st
         if only and m["id"] not in only:
             continue
         want = [f for f in formats if f not in m["files"]]
-        if m.get("error") and not only:
+        if m.get("error") and not only and not retry:
             continue  # уже пробовали: те же исходники дадут ту же ошибку
         if not want:
             continue
+        if m["kind"] == "file" and "original" in m["files"] and (m.get("native") or m["source"].lower().endswith(".stl")):
+            continue  # родной файл CAD или STL: копия уже лежит, строить нечего
+        todo.append(m)
+    emit(event="plan", total=len(todo), models=len(models), ids=[m["id"] for m in todo])
+    for i, m in enumerate(todo):
+        mdir = store / m["dir"]
+        meta_path = mdir / "meta.json"
+        want = [f for f in formats if f not in m["files"]]
+        emit(event="start", i=i, total=len(todo), id=m["id"], name=m.get("name"), kind=m["kind"])
         mdir.mkdir(parents=True, exist_ok=True)
         t = time.time()
         if m["kind"] == "file":
@@ -403,6 +422,8 @@ def export(src: Path, store: Path, index_path: Path | None = None, only: list[st
         meta_out = {k: m[k] for k in ("files", "summary", "error", "warnings", "trace") if k in m}
         mdir.mkdir(parents=True, exist_ok=True)
         meta_path.write_text(json.dumps(meta_out, ensure_ascii=False, indent=1, default=str), "utf-8")
+        emit(event="done", i=i, total=len(todo), id=m["id"], seconds=round(time.time() - t, 1),
+             error=m.get("error"))
     res = {"models": [{k: v for k, v in m.items() if k != "trace"} for m in models],
            "built_at": int(time.time()), "seconds": round(time.time() - t0, 1), "partial": bool(only)}
     index_path.parent.mkdir(parents=True, exist_ok=True)
@@ -438,12 +459,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--index")
     s.add_argument("--only", action="append")
     s.add_argument("--formats", default=",".join(FORMATS))
+    s.add_argument("--retry", action="store_true", help="заново строить модели, которые уже падали")
+    s.add_argument("--progress", action="store_true", help="ход сборки строками «@cadv {json}» в stdout")
     a = ap.parse_args(argv)
     if a.cmd == "discover":
         print(json.dumps(discover(Path(a.src)), ensure_ascii=False, indent=1))
         return 0
     fm = tuple(f for f in a.formats.split(",") if f in ALL_FORMATS)
-    res = export(Path(a.src), Path(a.store), Path(a.index) if a.index else None, a.only, fm)
+    def progress(ev):
+        print("@cadv " + json.dumps(ev, ensure_ascii=False), flush=True)
+    res = export(Path(a.src), Path(a.store), Path(a.index) if a.index else None, a.only, fm,
+                 progress=progress if a.progress else None, retry=a.retry)
     bad = [m for m in res["models"] if m.get("error") and (not a.only or m["id"] in a.only)]
     return 1 if bad and a.only else 0
 
