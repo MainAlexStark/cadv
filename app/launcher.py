@@ -97,6 +97,17 @@ def find_uv() -> str | None:
     return shutil.which("uv")
 
 
+def bundled_python() -> Path | None:
+    """Python 3.12, положенный в программу при сборке (Windows).
+
+    Свой Python uv на Windows ставит со связью-junction «cpython-3.12-…» → «cpython-3.12.N-…»; на части
+    компьютеров её нельзя ни создать, ни пройти («недоверенная точка подключения», os error 448).
+    Готовый python.exe из программы обходится без ссылок и без скачивания.
+    """
+    exe = bundle_dir() / "python" / ("python.exe" if WIN else "bin/python3")
+    return exe if exe.exists() else None
+
+
 def child_env() -> dict:
     """Окружение для uv и cadv: своя папка инструментов, наш bin и git впереди в PATH."""
     env = dict(os.environ)
@@ -104,7 +115,6 @@ def child_env() -> dict:
         "UV_TOOL_DIR": str(DATA / "tools"),
         "UV_TOOL_BIN_DIR": str(BIN),
         "UV_PYTHON_INSTALL_DIR": str(DATA / "python"),
-        "UV_PYTHON_PREFERENCE": "only-managed",
         "UV_NO_MODIFY_PATH": "1",
         "PYTHONUTF8": "1",
         "CADV_APP": self_exe(),
@@ -116,6 +126,11 @@ def child_env() -> dict:
     if MAC:  # Finder запускает программы с урезанным PATH
         extra += ["/opt/homebrew/bin", "/usr/local/bin"]
     env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
+    if bundled_python():
+        env["UV_PYTHON_DOWNLOADS"] = "never"
+        env.pop("UV_PYTHON_PREFERENCE", None)
+    else:
+        env["UV_PYTHON_PREFERENCE"] = "only-managed"
     return env
 
 
@@ -159,6 +174,36 @@ def git_ok() -> bool:
         return False
 
 
+def _remove_tree(path: Path) -> None:
+    """Удалить папку, не заходя в ссылки и junction (их удаляем как ссылку). Ошибки — в журнал."""
+    def rm(p: str) -> None:
+        try:
+            st = os.lstat(p)
+        except OSError:
+            return
+        link = os.path.islink(p) or (WIN and os.path.isjunction(p))
+        is_dir = os.path.isdir(p) if not link else False
+        if link:
+            try:
+                os.rmdir(p)  # junction и ссылка на папку
+            except OSError:
+                os.unlink(p)
+        elif is_dir:
+            with os.scandir(p) as it:
+                for e in list(it):
+                    rm(e.path)
+            os.rmdir(p)
+        else:
+            if WIN and st.st_file_attributes & 1:  # только чтение
+                os.chmod(p, 0o666)
+            os.unlink(p)
+    try:
+        rm(str(path))
+    except OSError as e:
+        with open(LOG, "a", encoding="utf-8") as log:
+            log.write(f"не удалось убрать {path}: {e}\n")
+
+
 def install_cadv(source: str, on_line=lambda _l: None) -> int:
     """uv tool install cadv (с build123d) в свою папку программы. Возвращает код uv."""
     uv = find_uv()
@@ -166,7 +211,13 @@ def install_cadv(source: str, on_line=lambda _l: None) -> int:
         with open(LOG, "a", encoding="utf-8") as log:
             log.write("uv не найден внутри программы\n")
         return 127
-    cmd = [uv, "tool", "install", "--force", "--python", "3.12", source]
+    py = bundled_python()
+    if py:
+        # прежняя попытка могла оставить в cadv-app\python битую ссылку — она больше не нужна
+        managed = DATA / "python"
+        if managed.exists() or managed.is_symlink():
+            _remove_tree(managed)
+    cmd = [uv, "tool", "install", "--force", "--python", str(py) if py else "3.12", source]
     with open(LOG, "a", encoding="utf-8") as log:
         log.write(f"\n== {time.ctime()} {' '.join(cmd)}\n")
         log.flush()

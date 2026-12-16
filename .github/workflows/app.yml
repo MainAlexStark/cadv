@@ -37,6 +37,17 @@ jobs:
           Expand-Archive mingit.zip -DestinationPath build\git -Force
           build\extra\uv.exe --version
           build\git\cmd\git.exe --version
+      - name: Python 3.12 внутрь программы (без junction и скачивания на компьютере сотрудника)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $url = gh api repos/astral-sh/python-build-standalone/releases/latest --jq '.assets[] | select(.name | test("^cpython-3\\.12\\.[0-9]+\\+[0-9]+-x86_64-pc-windows-msvc-install_only_stripped\\.tar\\.gz$")) | .browser_download_url'
+          Write-Host "Python: $url"
+          if (-not $url) { throw "Python 3.12 не найден" }
+          Invoke-WebRequest $url -OutFile python.tar.gz
+          tar -xzf python.tar.gz -C build
+          build\python\python.exe -c "import sys, ssl, sqlite3, venv; print(sys.version)"
       - name: PyInstaller
         shell: bash
         run: |
@@ -45,6 +56,7 @@ jobs:
           pyinstaller --noconfirm --windowed --onedir --name cadv --icon app/icon.ico \
             --add-binary "build/extra/uv.exe;." --add-data "app/icon-256.png;." app/launcher.py
           cp -r build/git dist/cadv/_internal/git
+          cp -r build/python dist/cadv/_internal/python
           dist/cadv/cadv.exe --version || true
       - name: Установщик (Inno Setup)
         shell: pwsh
@@ -62,6 +74,7 @@ jobs:
           if (-not (Test-Path $exe)) { throw "cadv.exe не установлен" }
           if (-not (Test-Path "$env:LOCALAPPDATA\Programs\cadv\_internal\uv.exe")) { throw "нет uv.exe" }
           if (-not (Test-Path "$env:LOCALAPPDATA\Programs\cadv\_internal\git\cmd\git.exe")) { throw "нет git" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\cadv\_internal\python\python.exe")) { throw "нет python" }
           Get-ItemProperty "HKCU:\Software\Classes\cadv\shell\open\command"
       - name: Проверка программы — ставит cadv с build123d и поднимает cadv ui
         shell: pwsh
@@ -71,6 +84,8 @@ jobs:
           $p = Start-Process "$env:LOCALAPPDATA\Programs\cadv\cadv.exe" -ArgumentList '--selftest', "`"cadv @ file:///$($whl -replace '\\','/')`"" -Wait -PassThru
           Get-Content "$env:LOCALAPPDATA\cadv-app\cadv.log" -Tail 25
           if ($p.ExitCode -ne 0) { throw "selftest: $($p.ExitCode)" }
+          if (Test-Path "$env:LOCALAPPDATA\cadv-app\python") { throw "uv всё же ставил свой Python (с junction)" }
+          Select-String -Path "$env:LOCALAPPDATA\cadv-app\tools\cadv\pyvenv.cfg" -Pattern "home"
       - uses: actions/upload-artifact@v4
         with:
           name: cadv-windows
