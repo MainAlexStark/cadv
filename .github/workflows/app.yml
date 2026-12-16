@@ -87,6 +87,19 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "selftest: $($p.ExitCode)" }
           if (Test-Path "$env:LOCALAPPDATA\cadv-app\python") { throw "uv всё же ставил свой Python (с junction)" }
           Select-String -Path "$env:LOCALAPPDATA\cadv-app\tools\cadv\pyvenv.cfg" -Pattern "home"
+      - name: Проверка программы — окружение на удалённом Python пересоздаётся
+        shell: pwsh
+        run: |
+          # как у сотрудника после прошлой версии: окружение ссылается на Python от uv, которого уже нет
+          $cfg = "$env:LOCALAPPDATA\cadv-app\tools\cadv\pyvenv.cfg"
+          (Get-Content $cfg) -replace '^home = .*', "home = $env:LOCALAPPDATA\cadv-app\python\cpython-3.12-windows-x86_64-none" | Set-Content $cfg
+          $whl = (Get-ChildItem wheel\cadv-*.whl).FullName
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\cadv\cadv.exe" -ArgumentList '--selftest', "`"cadv @ file:///$($whl -replace '\\','/')`"" -Wait -PassThru
+          Get-Content "$env:LOCALAPPDATA\cadv-app\cadv.log" -Tail 8
+          if ($p.ExitCode -ne 0) { throw "selftest после поломки: $($p.ExitCode)" }
+          $home_ = (Select-String -Path $cfg -Pattern '^home = (.*)').Matches[0].Groups[1].Value
+          Write-Host "home = $home_"
+          if ($home_ -notlike "*\Programs\cadv\_internal\python*") { throw "окружение не пересоздано на Python программы" }
       - uses: actions/upload-artifact@v4
         with:
           name: cadv-windows

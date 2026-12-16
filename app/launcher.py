@@ -97,6 +97,38 @@ def find_uv() -> str | None:
     return shutil.which("uv")
 
 
+def env_home() -> Path | None:
+    """Папка базового Python, на котором построено окружение cadv (строка home в pyvenv.cfg)."""
+    try:
+        for line in (DATA / "tools" / "cadv" / "pyvenv.cfg").read_text(encoding="utf-8").splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() == "home":
+                return Path(v.strip())
+    except OSError:
+        pass
+    return None
+
+
+def env_ok() -> bool:
+    """Окружение cadv живое: его Python на месте, и это Python программы, если он в ней есть.
+
+    Иначе («No Python at …» после переустановки или удалённой папки) окружение надо пересоздать.
+    """
+    home = env_home()
+    if not cadv_exe().exists() or not home:
+        return False
+    base = home / ("python.exe" if WIN else "python3")
+    if not base.exists():
+        return False
+    py = bundled_python()
+    if py:
+        try:
+            return os.path.samefile(home, py.parent)
+        except OSError:
+            return False
+    return True
+
+
 def bundled_python() -> Path | None:
     """Python 3.12, положенный в программу при сборке (Windows).
 
@@ -217,6 +249,10 @@ def install_cadv(source: str, on_line=lambda _l: None) -> int:
         managed = DATA / "python"
         if managed.exists() or managed.is_symlink():
             _remove_tree(managed)
+    if not env_ok():  # окружение на чужом или удалённом Python: uv --force его не пересоздаёт
+        for p in (DATA / "tools" / "cadv", cadv_exe()):
+            if p.exists() or p.is_symlink():
+                _remove_tree(p)
     cmd = [uv, "tool", "install", "--force", "--python", str(py) if py else "3.12", source]
     with open(LOG, "a", encoding="utf-8") as log:
         log.write(f"\n== {time.ctime()} {' '.join(cmd)}\n")
@@ -253,7 +289,7 @@ def selftest(source: str) -> int:
         with open(LOG, "a", encoding="utf-8") as log:
             log.write(f"[selftest] {msg}\n")
     code = install_cadv(source)
-    if code != 0 or not cadv_exe().exists():
+    if code != 0 or not env_ok():
         say(f"установка не удалась: {code}")
         return 1
     if setup_cadv("https://cad.example.ru") != 0:
@@ -428,7 +464,7 @@ class App:
             try:
                 info = client_info(server)
             except (urllib.error.URLError, OSError, ValueError) as e:
-                if cadv_exe().exists():  # сервер недоступен — работаем на том, что стоит
+                if env_ok():  # сервер недоступен — работаем на том, что стоит
                     self.post("launch")
                 else:
                     self.post("server_bad", f"Сервер {server} недоступен: {getattr(e, 'reason', e)}")
@@ -444,10 +480,10 @@ class App:
             self.need_git()
             return
         key = info.get("key") or info.get("source")
-        if cadv_exe().exists() and self.st.get("installed") == key:
+        if env_ok() and self.st.get("installed") == key:
             self.on_launch()
             return
-        first = not cadv_exe().exists()
+        first = not env_ok()
         self.busy("Устанавливаю cadv" if first else "Обновляю cadv до " + str(info.get("version", "")),
                   "Первый раз скачивается Python и build123d (~400 МБ), это займёт несколько минут."
                   if first else "Пара минут — дальше программа откроется сама.")
@@ -455,7 +491,7 @@ class App:
 
     def install(self, info: dict, key: str):
         code = install_cadv(info["source"], lambda line: self.post("progress", line[:90]))
-        if code != 0 or not cadv_exe().exists():
+        if code != 0 or not env_ok():
             self.post("failed", f"Установка не удалась (код {code}). Подробности: {LOG}")
             return
         self.post("installed", key)
