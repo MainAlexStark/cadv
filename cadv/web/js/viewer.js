@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from '../vendor/three/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from '../vendor/three/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from '../vendor/three/jsm/environments/RoomEnvironment.js';
-import { h, icon } from './core.js';
+import { h, icon, isDark } from './core.js';
 
 function parseSTL(buf) {
   const dv = new DataView(buf);
@@ -67,7 +67,7 @@ export function viewer3d(opts = {}) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.12;
-  const grid = new THREE.GridHelper(1, 20, 0xc7cdd9, 0xe2e6ee);
+  const grid = isDark() ? new THREE.GridHelper(1, 20, 0x3a414b, 0x262b33) : new THREE.GridHelper(1, 20, 0xc7cdd9, 0xe2e6ee);
   grid.rotation.x = Math.PI / 2;
   grid.material.transparent = true; grid.material.opacity = 0.6;
   scene.add(grid);

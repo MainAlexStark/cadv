@@ -2,7 +2,7 @@
 import {
   h, icon, api, route, go, page, setShell, state, clear, avatar, userName, ago, time, dateStr, fullDate, short, toast, showError,
   userShort, shortName, modal, confirmDialog, prompt, menu, copy, copyBox, busy, spinner, tabs, seg, markdown, nplural, plural, bytes, translit, query, setQuery,
-  EVENT_KIND, isCurrent, debounce,
+  EVENT_KIND, isCurrent, debounce, themeButton,
 } from './core.js';
 import { historyGraph, aheadBehind } from './graph.js';
 import { commitPanel, modelsBlock, filesBlock, commentsBlock, diffView, view3d, modelUrl } from './commit.js';
@@ -22,7 +22,7 @@ function shell(content, opts = {}) {
   const header = h('header.topbar',
     h('a.brand', { href: '/' }, h('span.logo', (c.name || 'c').slice(0, 1).toUpperCase()), h('span.brand-name', c.name)),
     h('nav.topnav', nav.map(([href, label, ic]) => h('a' + (active(href) ? '.active' : ''), { href }, icon(ic, 15), label))),
-    h('div.top-right',
+    h('div.top-right', themeButton(),
       h('button.btn.primary.sm', { onclick: (e) => newMenu(e.currentTarget) }, icon('plus', 15), 'Создать'),
       u ? h('button.user-btn', { onclick: (e) => userMenu(e.currentTarget) }, avatar({ ...u, login: null }, 30)) : null));
   return h('div.layout', header, h('main.main' + (opts.wide ? '.wide' : '') + (opts.full ? '.fullw' : ''), content));
@@ -933,7 +933,7 @@ route('/admin', async (p, q, tok) => {
 
 export function applyAccent(c) {
   if (!c) return;
-  document.documentElement.style.setProperty('--acc', c);
+  document.documentElement.style.setProperty('--acc-brand', c);
 }
 
 export function startServer() {
