@@ -213,7 +213,7 @@ export function initials(name) {
   const parts = (name || '?').trim().split(/\s+/);
   return ((parts[0] || '?')[0] + (parts[1] ? parts[1][0] : (parts[0][1] || ''))).toUpperCase();
 }
-const COLORS = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316', '#84cc16'];
+const COLORS = ['#1d1a15', '#a8231b', '#24407a', '#9a6a12', '#2e5a34', '#6b3a5e'];
 export function colorFor(s) { let x = 0; for (const c of s || '') x = (x * 31 + c.charCodeAt(0)) >>> 0; return COLORS[x % COLORS.length]; }
 export function avatar(user, size = 24, fallbackName) {
   const name = user ? user.name : fallbackName || '?';
@@ -221,6 +221,16 @@ export function avatar(user, size = 24, fallbackName) {
   const el = h('span.avatar', { title: name, style: { width: size + 'px', height: size + 'px', background: color, fontSize: Math.round(size * 0.42) + 'px' } }, initials(name));
   if (user && user.login && state.mode === 'server') return h('a.avatar-link', { href: `/u/${user.login}` }, el);
   return el;
+}
+// «Иван Петров» → «И. Петров»: в таблицах и журнале фамилия с инициалом, полное имя — во всплывающей подсказке
+export function shortName(name) {
+  const p = (name || '').trim().split(/\s+/);
+  return p.length >= 2 ? `${p[0][0]}. ${p.slice(1).join(' ')}` : (name || '');
+}
+export function userShort(user, fallback) {
+  const n = user ? user.name : fallback || '—';
+  if (user && user.login && state.mode === 'server') return h('a.user-link', { href: `/u/${user.login}`, title: n }, shortName(n));
+  return h('span.user-link', { title: n }, shortName(n));
 }
 export function userName(user, fallback) {
   if (user && user.login && state.mode === 'server') return h('a.user-link', { href: `/u/${user.login}` }, user.name);
