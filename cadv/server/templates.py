@@ -94,8 +94,10 @@ say "Готово. Открываю cadv…"
 """
 
 INSTALL_PS1 = r"""# Установка клиента cadv для сервера @SERVER@
-#   powershell -c "irm @SERVER@/install.ps1 | iex"
+#   powershell -c "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm @SERVER@/install.ps1 | iex"
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 по умолчанию не включает TLS 1.2, а без него не скачать ни uv, ни колесо
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $server = "@SERVER@"
 $source = "@SOURCE@"
 Write-Host "==> cadv: установка клиента для $server" -ForegroundColor Cyan
@@ -106,7 +108,7 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
 }
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
   Write-Host "==> Ставлю uv (менеджер Python)" -ForegroundColor Cyan
-  powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+  powershell -ExecutionPolicy ByPass -c "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://astral.sh/uv/install.ps1 | iex"
   $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
 }
 Write-Host "==> Ставлю cadv и build123d (первый раз — пару минут)" -ForegroundColor Cyan
