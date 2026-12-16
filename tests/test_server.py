@@ -262,3 +262,30 @@ def test_local_build_step_from_code(tmp_path, monkeypatch):
         c.post(f"/api/l/{pid}/build", json={})
         r = wait(c, pid)
         assert not any(m.get("error") for m in r["models"])
+
+
+def test_app_mirror_keeps_installers_fresh(tmp_path, monkeypatch):
+    """Сервер докачивает новые установщики из выпуска и не раздаёт устаревшие."""
+    from cadv.server.appdist import AppMirror
+    monkeypatch.setenv("CADV_APP_MIRROR", "1")
+    src = tmp_path / "gh"
+    src.mkdir()
+    (src / "cadv-setup-windows.exe").write_bytes(b"v1")
+    m = AppMirror(tmp_path / "cache")
+    m.checked = time.time()  # без настоящего GitHub
+    url = (src / "cadv-setup-windows.exe").as_uri()
+
+    assert m.local("cadv-setup-windows.exe") is None  # ещё ничего нет
+    m.remote = {"cadv-setup-windows.exe": {"updated_at": "t1", "size": 2, "url": url}}
+    assert m.local("cadv-setup-windows.exe") is None  # есть на GitHub, но не скачан — туда
+    m._download("cadv-setup-windows.exe", m.remote["cadv-setup-windows.exe"])
+    assert m.local("cadv-setup-windows.exe").read_bytes() == b"v1"
+
+    (src / "cadv-setup-windows.exe").write_bytes(b"v2!")  # в выпуске новая сборка
+    m.remote = {"cadv-setup-windows.exe": {"updated_at": "t2", "size": 3, "url": url}}
+    assert m.local("cadv-setup-windows.exe") is None  # старую не отдаём
+    m._download("cadv-setup-windows.exe", m.remote["cadv-setup-windows.exe"])
+    assert m.local("cadv-setup-windows.exe").read_bytes() == b"v2!"
+
+    m.remote = None  # GitHub недоступен — раздаём скачанное
+    assert m.local("cadv-setup-windows.exe").read_bytes() == b"v2!"

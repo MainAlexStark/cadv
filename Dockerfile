@@ -13,12 +13,7 @@ COPY . .
 RUN pip install --no-cache-dir . \
     && pip wheel --no-deps --no-cache-dir -w /opt/cadv-dist . \
     && rm -rf /src
-# Программа cadv для Windows и macOS (собирается в GitHub Actions): кладём в образ, чтобы сотрудники
-# скачивали её с сервера компании. Нет связи с GitHub — сайт сам отправит туда за файлом.
-ARG APP_RELEASE=https://github.com/MainAlexStark/cadv/releases/download/app-latest
-RUN mkdir -p /opt/cadv-dist/app && python -c "import sys, os, urllib.request as u; \
-[(lambda n: (u.urlretrieve(sys.argv[1] + '/' + n, '/tmp/' + n), os.replace('/tmp/' + n, '/opt/cadv-dist/app/' + n), print('программа cadv:', n)))(n) \
- for n in ('cadv-setup-windows.exe', 'cadv-macos.dmg')]" "$APP_RELEASE" || echo "программа cadv не скачана — сайт отдаст её с GitHub"
+# Программу cadv для Windows и macOS сервер сам докачивает из выпуска app-latest в /data/app (cadv/server/appdist.py)
 
 ENV CADV_DATA=/data \
     CADV_DIST=/opt/cadv-dist \

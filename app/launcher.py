@@ -255,7 +255,7 @@ def install_cadv(source: str, on_line=lambda _l: None) -> int:
                 _remove_tree(p)
     cmd = [uv, "tool", "install", "--force", "--python", str(py) if py else "3.12", source]
     with open(LOG, "a", encoding="utf-8") as log:
-        log.write(f"\n== {time.ctime()} {' '.join(cmd)}\n")
+        log.write(f"\n== {time.ctime()} программа cadv {APP_VERSION}\n{' '.join(cmd)}\n")
         log.flush()
         p = run_hidden(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                        errors="replace")
@@ -526,7 +526,7 @@ class App:
     def on_launch(self):
         if not ui_running():
             log = open(LOG, "a", encoding="utf-8")  # noqa: SIM115 — живёт вместе с процессом
-            log.write(f"\n== {time.ctime()} cadv ui\n")
+            log.write(f"\n== {time.ctime()} cadv ui (программа cadv {APP_VERSION}, {tool_python()})\n")
             log.flush()
             self.proc = run_hidden(ui_command(),
                                    stdout=log, stderr=subprocess.STDOUT)
@@ -549,6 +549,7 @@ class App:
         self.label("cadv работает", 4, bold=True)
         self.label(f"Программа открыта в браузере: http://127.0.0.1:{PORT}", -1, self.MUTED)
         self.label(f"Сервер компании: {self.st.get('server', '—')}", -1, self.MUTED)
+        self.label(f"Версия программы: {APP_VERSION}", -2, self.MUTED)
         if self.proc:
             self.label("Пока это окно открыто, cadv работает. Закроете его — cadv выключится "
                        "(сохранённые версии останутся).", -1)

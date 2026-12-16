@@ -1,5 +1,5 @@
 # Программа cadv для двойного щелчка (app/launcher.py) для Windows и macOS.
-# На каждый push в master выкладывает файлы в выпуск app-latest — оттуда их берёт образ сервера
+# На каждый push в master каждая ОС сама выкладывает свой файл в выпуск app-latest — оттуда их берёт образ сервера
 # (Dockerfile) и кнопка «Скачать для Windows/macOS» на сайте. В остальных ветках — только артефакты.
 name: app
 on:
@@ -52,7 +52,7 @@ jobs:
       - name: PyInstaller
         shell: bash
         run: |
-          sed -i "s/^APP_VERSION = .*/APP_VERSION = \"$VERSION\"/" app/launcher.py
+          sed -i "s/^APP_VERSION = .*/APP_VERSION = \"$VERSION+${GITHUB_SHA::7}\"/" app/launcher.py
           pip install pyinstaller
           pyinstaller --noconfirm --windowed --onedir --name cadv --icon app/icon.ico \
             --add-binary "build/extra/uv.exe;." --add-data "app/icon-256.png;." app/launcher.py
@@ -104,6 +104,17 @@ jobs:
         with:
           name: cadv-windows
           path: out/cadv-setup-windows.exe
+      - name: В выпуск app-latest (только master; каждая ОС выкладывается сама, не дожидаясь другой)
+        if: github.ref == 'refs/heads/master'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view app-latest >/dev/null 2>&1 || \
+            gh release create app-latest --title "Программа cadv (последняя сборка)" --latest=false \
+              --notes "Установщики программы cadv для сотрудников. Скачивайте с сайта своего сервера: кнопка «Скачать для Windows / macOS»." || true
+          gh release upload app-latest out/cadv-setup-windows.exe --clobber
 
   macos:
     runs-on: macos-latest
@@ -126,7 +137,7 @@ jobs:
           lipo -info extra/uv
       - name: PyInstaller (.app)
         run: |
-          sed -i '' "s/^APP_VERSION = .*/APP_VERSION = \"$VERSION\"/" app/launcher.py
+          sed -i '' "s/^APP_VERSION = .*/APP_VERSION = \"$VERSION+${GITHUB_SHA::7}\"/" app/launcher.py
           pip install pyinstaller pillow
           ARCH=universal2
           lipo -info "$(python -c 'import sys;print(sys.executable)')" | grep -q x86_64 || ARCH=arm64
@@ -153,24 +164,14 @@ jobs:
         with:
           name: cadv-macos
           path: out/cadv-macos.dmg
-
-  release:
-    # выкладываем то, что собралось: если машины macOS на GitHub заняты, Windows не должен ждать
-    if: ${{ always() && github.ref == 'refs/heads/master' && (needs.windows.result == 'success' || needs.macos.result == 'success') }}
-    needs: [windows, macos]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: out
-          merge-multiple: true
-      - name: Выпуск app-latest
+      - name: В выпуск app-latest (только master; каждая ОС выкладывается сама, не дожидаясь другой)
+        if: github.ref == 'refs/heads/master'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          ls -la out
           gh release view app-latest >/dev/null 2>&1 || \
-            gh release create app-latest --title "Программа cadv (последняя сборка)" \
-              --notes "Установщики программы cadv для сотрудников. Скачивайте с сайта своего сервера: кнопка «Скачать для Windows / macOS»." --latest=false
-          gh release upload app-latest out/* --clobber
+            gh release create app-latest --title "Программа cadv (последняя сборка)" --latest=false \
+              --notes "Установщики программы cadv для сотрудников. Скачивайте с сайта своего сервера: кнопка «Скачать для Windows / macOS»." || true
+          gh release upload app-latest out/cadv-macos.dmg --clobber
