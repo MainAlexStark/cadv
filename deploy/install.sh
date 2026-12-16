@@ -43,7 +43,13 @@ if ! command -v git >/dev/null 2>&1; then
     || die "Не удалось поставить git"
 fi
 
-# 2. Исходники
+# 2. Исходники (что стояло до обновления — запоминаем, чтобы показать «было → стало»)
+rev() { git -C "$DIR" log -1 --format='%h от %cd' --date=format:'%d.%m.%Y %H:%M' 2>/dev/null || true; }
+ver() { sed -n 's/^version *= *"\(.*\)"/\1/p' "$DIR/pyproject.toml" 2>/dev/null | head -1; }
+OLD_REV="${CADV_OLD_REV:-}"; OLD_SHA="${CADV_OLD_SHA:-}"; OLD_VER="${CADV_OLD_VER:-}"
+if [ -z "${CADV_INSTALL_FRESH:-}" ] && [ -d "$DIR/.git" ]; then
+  OLD_REV=$(rev); OLD_SHA=$(git -C "$DIR" rev-parse HEAD 2>/dev/null || true); OLD_VER=$(ver)
+fi
 if [ -n "${CADV_INSTALL_FRESH:-}" ]; then
   :  # код уже обновлён запустившей нас копией
 elif [ -d "$DIR/.git" ]; then
@@ -59,7 +65,27 @@ cd "$DIR"
 if [ -z "${CADV_INSTALL_FRESH:-}" ]; then
   fresh=$(mktemp)
   cp "$DIR/deploy/install.sh" "$fresh"
-  CADV_INSTALL_FRESH=1 CADV_DOMAIN="$ARG_DOMAIN" CADV_PROXY="$ARG_PROXY" CADV_HTTP_PORT="$ARG_PORT" exec sh "$fresh" "$@"
+  CADV_INSTALL_FRESH=1 CADV_DOMAIN="$ARG_DOMAIN" CADV_PROXY="$ARG_PROXY" CADV_HTTP_PORT="$ARG_PORT" \
+    CADV_OLD_REV="$OLD_REV" CADV_OLD_SHA="$OLD_SHA" CADV_OLD_VER="$OLD_VER" exec sh "$fresh" "$@"
+fi
+
+NEW_REV=$(rev); NEW_VER=$(ver)
+if [ -z "$OLD_SHA" ] && [ -n "${CADV_INSTALL_FRESH:-}" ]; then  # запустила старая копия без «было»: берём из журнала git
+  OLD_SHA=$(git rev-parse -q --verify 'HEAD@{1}' 2>/dev/null || true)
+  if [ -n "$OLD_SHA" ]; then
+    OLD_REV=$(git log -1 --format='%h от %cd' --date=format:'%d.%m.%Y %H:%M' "$OLD_SHA" 2>/dev/null || true)
+    OLD_VER=$(git show "$OLD_SHA:pyproject.toml" 2>/dev/null | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -1)
+  fi
+fi
+if [ -n "$OLD_SHA" ]; then
+  if [ "$OLD_SHA" = "$(git rev-parse HEAD)" ]; then
+    say "Версия: cadv $NEW_VER ($NEW_REV) — уже последняя, пересобираю"
+  else
+    say "Версия: cadv ${OLD_VER:-?} ($OLD_REV) → cadv $NEW_VER ($NEW_REV)"
+    git log --format='    %h %s' "$OLD_SHA..HEAD" 2>/dev/null | head -20 || true
+  fi
+else
+  say "Версия: cadv $NEW_VER ($NEW_REV)"
 fi
 
 CADV_DOMAIN=""; CADV_PROXY=""; CADV_HTTP_PORT=""
@@ -162,6 +188,9 @@ until docker compose exec -T cadv python -c "import urllib.request;urllib.reques
   sleep 2
 done
 
+RUN_VER=$(docker compose exec -T cadv python -c "import cadv; print(cadv.__version__)" 2>/dev/null | tr -d '\r' || true)
+[ -n "$RUN_VER" ] || RUN_VER="$NEW_VER"
+
 # 6. Общий Caddy: блок «cadv» вместо прежнего «cadv-viewer» (тот же домен; старые поддомены проектов → /p/<код>/)
 if [ "$PROXY" = shared ]; then
   tmp=$(mktemp)
@@ -217,7 +246,7 @@ fi
 
 cat <<EOF
 
-  ✓ cadv работает: https://$DOMAIN
+  ✓ cadv $RUN_VER работает: https://$DOMAIN  (код $NEW_REV)
 
   Откройте адрес в браузере и создайте администратора.
   Сотрудников добавляйте в «Управление → Сотрудники» — им придёт ссылка-приглашение.
