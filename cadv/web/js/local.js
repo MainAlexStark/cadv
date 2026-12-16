@@ -1,7 +1,7 @@
 // Программа cadv на компьютере: проекты, рабочее место с ветками и деревом истории.
 import {
   h, icon, api, route, go, page, setShell, state, clear, avatar, ago, short, toast, showError, modal, confirmDialog, prompt,
-  menu, popover, copy, copyBox, busy, spinner, nplural, plural, translit, query, setQuery, isCurrent, closePopovers, seg,
+  menu, popover, copy, copyBox, busy, spinner, nplural, plural, translit, query, setQuery, isCurrent, closePopovers, seg, themeButton,
 } from './core.js';
 import { historyGraph, aheadBehind } from './graph.js';
 import { commitPanel, modelsBlock, fileStatus, diffView } from './commit.js';
@@ -14,7 +14,7 @@ function shell(content, opts = {}) {
   const header = h('header.topbar.local',
     h('a.brand', { href: '/' }, h('span.logo', 'c'), h('span.brand-name', 'cadv'), m.company && m.company.name !== 'cadv' ? h('span.muted.small.brand-co', m.company.name) : null),
     opts.crumb ? h('div.top-crumb', icon('right', 14), opts.crumb) : h('div'),
-    h('div.top-right',
+    h('div.top-right', themeButton(),
       m.server && m.user ? h('a.btn.sm.ghost', { href: m.server, target: '_blank' }, icon('external', 14), 'Сайт компании') : null,
       h('button.user-btn', { onclick: (e) => accountMenu(e.currentTarget) }, m.user ? avatar({ ...m.user, login: null }, 30) : h('span.btn.sm', 'Войти'))));
   return h('div.layout' + (opts.app ? '.app' : ''), header, h('main.main' + (opts.full ? '.fullw' : '') + (opts.app ? '.app' : ''), content));
