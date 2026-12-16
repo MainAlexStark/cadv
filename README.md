@@ -39,7 +39,7 @@ curl -fsSL https://raw.githubusercontent.com/MainAlexStark/cadv/master/deploy/in
 
 | macOS / Linux | Windows (PowerShell) |
 |---|---|
-| `curl -fsSL https://cad.контора.ru/install.sh \| sh` | `irm https://cad.контора.ru/install.ps1 \| iex` |
+| `curl -fsSL https://cad.контора.ru/install.sh \| sh` | `powershell -c "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://cad.контора.ru/install.ps1 \| iex"` |
 
 Программа откроется в браузере (`http://localhost:7357`), вход тем же логином, что на сайте.
 Ссылки «Открыть в CAD» на сайте тоже начнут работать.

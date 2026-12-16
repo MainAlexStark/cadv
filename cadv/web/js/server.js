@@ -53,7 +53,7 @@ function userMenu(anchor) {
 export function installBlock() {
   const url = state.meta.url;
   const mac = `curl -fsSL ${url}/install.sh | sh`;
-  const win = `powershell -c "irm ${url}/install.ps1 | iex"`;
+  const win = `powershell -c "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm ${url}/install.ps1 | iex"`;
   const box = h('div');
   const show = (os) => clear(box, copyBox(os === 'win' ? win : mac, { big: true, msg: 'Команда скопирована — вставьте её в терминал' }),
     h('p.muted.small', os === 'win' ? 'Откройте PowerShell (Win → «PowerShell»), вставьте команду и нажмите Enter.' : 'Откройте Терминал (⌘+Пробел → «Терминал»), вставьте команду и нажмите Enter.',
