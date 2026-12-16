@@ -28,3 +28,9 @@ def frezer(tmp_path):
 
 def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def _no_app_mirror(monkeypatch):
+    """Сервер в тестах не ходит на GitHub за установщиками программы."""
+    monkeypatch.setenv("CADV_APP_MIRROR", "0")

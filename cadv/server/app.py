@@ -1145,11 +1145,11 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
         txt = INSTALL_PS1.replace("@SERVER@", srv.base_url(request)).replace("@SOURCE@", install_source(request))
         return PlainTextResponse(txt)
 
-    # Программа cadv для двойного щелчка (app/launcher.py): собирается в GitHub Actions,
-    # образ сервера кладёт её в CADV_DIST/app при сборке; если там пусто — отдаём с GitHub.
-    APP_FILES = {"windows": "cadv-setup-windows.exe", "macos": "cadv-macos.dmg"}
-    APP_RELEASE = os.environ.get("CADV_APP_RELEASE",
-                                 "https://github.com/MainAlexStark/cadv/releases/download/app-latest")
+    # Программа cadv для двойного щелчка (app/launcher.py): собирается в GitHub Actions в выпуск app-latest,
+    # сервер сам докачивает свежие файлы в /data/app (см. appdist.py).
+    from .appdist import APP_FILES, AppMirror
+    mirror = AppMirror(srv.data / "app", extra=[srv.dist / "app"])
+    mirror.refresh()
 
     async def client_info(request: Request):
         """Что ставит программа cadv: она сверяет key с установленным и обновляется сама."""
@@ -1161,10 +1161,11 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
         name = APP_FILES.get(request.path_params["os"])
         if not name:
             return PlainTextResponse("Нет такой программы", 404)
-        local = srv.dist / "app" / name
-        if local.exists():
-            return FileResponse(local, media_type="application/octet-stream", filename=name)
-        return RedirectResponse(f"{APP_RELEASE}/{name}", 302)
+        local = mirror.local(name)
+        if local:
+            return FileResponse(local, media_type="application/octet-stream", filename=name,
+                                headers={"Cache-Control": "no-cache"})
+        return RedirectResponse(f"{mirror.release_url}/{name}", 302)
 
     async def download(request: Request):
         w = wheel()
