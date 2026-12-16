@@ -31,7 +31,15 @@ curl -fsSL https://raw.githubusercontent.com/MainAlexStark/cadv/master/deploy/in
 к общему Caddy добавляет свой блок, а для nginx запускает cadv на `127.0.0.1:8100` и печатает готовый блок `server { … }`.
 
 Уже есть Docker: `git clone https://github.com/MainAlexStark/cadv && cd cadv && printf 'CADV_DOMAIN=cad.контора.ru\nCOMPOSE_PROFILES=caddy\n' > .env && docker compose up -d`.
-Обновить: `sudo sh /opt/cadv/deploy/install.sh update`.
+
+### Обновить сервер
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MainAlexStark/cadv/master/deploy/install.sh | sudo sh -s update
+```
+
+Скачивает свежий установщик, обновляет код и перезапускает cadv; проекты и учётки остаются.
+Домен берётся из прошлой установки (`/opt/cadv/.env`). Сменить домен: `… | sudo CADV_DOMAIN=cad.контора.ru sh -s update`.
 
 ## Поставить программу сотруднику
 
@@ -43,6 +51,9 @@ curl -fsSL https://raw.githubusercontent.com/MainAlexStark/cadv/master/deploy/in
 
 Программа откроется в браузере (`http://localhost:7357`), вход тем же логином, что на сайте.
 Ссылки «Открыть в CAD» на сайте тоже начнут работать.
+
+Обновить программу: запустить ту же команду ещё раз. Она поставит версию, которая сейчас лежит на сервере,
+поэтому сначала обновите сервер.
 
 ## Что можно делать
 
