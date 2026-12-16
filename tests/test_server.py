@@ -175,6 +175,33 @@ def test_big_push(server, tmp_path):
     assert admin("GET", "/api/projects/big")["project"]["commits"] == 1
 
 
+def test_desktop_app_download_and_client_info(tmp_path, monkeypatch):
+    """Программа cadv для двойного щелчка: что ставить (/api/client) и откуда скачать (/app/<ос>)."""
+    from starlette.testclient import TestClient
+
+    from cadv.server.app import create_app
+    monkeypatch.setenv("CADV_BUILD", "0")
+    dist = tmp_path / "dist"
+    monkeypatch.setenv("CADV_DIST", str(dist))
+    c = TestClient(create_app(tmp_path / "data", "https://cad.example.ru"), follow_redirects=False)
+
+    info = c.get("/api/client").json()
+    assert info["source"].startswith("git+") and info["key"]
+    r = c.get("/app/windows")  # в образе нет файла — на выпуск GitHub
+    assert r.status_code == 302 and r.headers["location"].endswith("/app-latest/cadv-setup-windows.exe")
+    assert c.get("/app/linux").status_code == 404
+
+    (dist / "app").mkdir(parents=True)
+    (dist / "app" / "cadv-macos.dmg").write_bytes(b"dmg")
+    (dist / "cadv-0.6.0-py3-none-any.whl").write_bytes(b"whl")
+    r = c.get("/app/macos")
+    assert r.status_code == 200 and r.content == b"dmg" and "cadv-macos.dmg" in r.headers["content-disposition"]
+    info = c.get("/api/client").json()
+    assert info == {"version": info["version"], "key": "cadv-0.6.0-py3-none-any.whl",
+                    "source": "cadv @ https://cad.example.ru/download/cadv-0.6.0-py3-none-any.whl"}
+
+
+
 def test_local_build_step_from_code(tmp_path, monkeypatch):
     """Программа: «Собрать STEP» из кода рабочей папки (и несохранённых правок) — ход, ошибки, скачивание."""
     import time

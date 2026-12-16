@@ -301,6 +301,10 @@ a.user-link:hover { color: var(--acc); }
 .steps li { margin: 2px 0; }
 .now-row { display: flex; align-items: baseline; gap: 6px; padding: 1px 0; }
 .install .seg { margin: 2px 0 3px; }
+.install-get { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
+.install-get .btn { height: 30px; padding: 0 14px; text-decoration: none; }
+.install-cli { margin-top: 6px; }
+.install-cli summary { cursor: pointer; }
 .dash-right .card p.muted.small { margin: 0 0 2px; }
 
 /* ---------- лента: журнал в таблицу ---------- */

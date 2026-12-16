@@ -1145,6 +1145,27 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
         txt = INSTALL_PS1.replace("@SERVER@", srv.base_url(request)).replace("@SOURCE@", install_source(request))
         return PlainTextResponse(txt)
 
+    # Программа cadv для двойного щелчка (app/launcher.py): собирается в GitHub Actions,
+    # образ сервера кладёт её в CADV_DIST/app при сборке; если там пусто — отдаём с GitHub.
+    APP_FILES = {"windows": "cadv-setup-windows.exe", "macos": "cadv-macos.dmg"}
+    APP_RELEASE = os.environ.get("CADV_APP_RELEASE",
+                                 "https://github.com/MainAlexStark/cadv/releases/download/app-latest")
+
+    async def client_info(request: Request):
+        """Что ставит программа cadv: она сверяет key с установленным и обновляется сама."""
+        w = wheel()
+        return JSONResponse({"version": __version__, "source": install_source(request),
+                             "key": w.name if w else f"{__version__}:{install_source(request)}"})
+
+    async def app_download(request: Request):
+        name = APP_FILES.get(request.path_params["os"])
+        if not name:
+            return PlainTextResponse("Нет такой программы", 404)
+        local = srv.dist / "app" / name
+        if local.exists():
+            return FileResponse(local, media_type="application/octet-stream", filename=name)
+        return RedirectResponse(f"{APP_RELEASE}/{name}", 302)
+
     async def download(request: Request):
         w = wheel()
         name = request.path_params["name"]
@@ -1214,6 +1235,8 @@ def create_app(data: Path | str | None = None, public_url: str | None = None) ->
         Route("/install.sh", install_sh),
         Route("/install.ps1", install_ps1),
         Route("/download/{name}", download),
+        Route("/api/client", client_info),
+        Route("/app/{os}", app_download),
         Route("/git/{slug}.git/{rest:path}", git_route, methods=["GET", "POST"]),
         Route("/p/{slug}/{part}/{rev}.html", qr_part),
         Mount("/static", StaticFiles(directory=str(WEB))),

@@ -1,0 +1,145 @@
+# Программа cadv для двойного щелчка (app/launcher.py) для Windows и macOS.
+# На каждый push в master выкладывает файлы в выпуск app-latest — оттуда их берёт образ сервера
+# (Dockerfile) и кнопка «Скачать для Windows/macOS» на сайте. В остальных ветках — только артефакты.
+name: app
+on:
+  push:
+    paths: ["app/**", ".github/workflows/app.yml", "pyproject.toml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Версия
+        shell: bash
+        run: echo "VERSION=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")" >> $GITHUB_ENV
+      - name: uv и MinGit (git без установки — если на компьютере нет своего)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force build\extra, build\git | Out-Null
+          Invoke-WebRequest https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip -OutFile uv.zip
+          Expand-Archive uv.zip -DestinationPath build\uvzip -Force
+          Copy-Item (Get-ChildItem build\uvzip -Recurse -Filter uv.exe | Select-Object -First 1).FullName build\extra\uv.exe
+          $url = gh api repos/git-for-windows/git/releases/latest --jq '.assets[] | select(.name | test("^MinGit-[0-9.]+-64-bit\\.zip$")) | .browser_download_url'
+          Write-Host "MinGit: $url"
+          if (-not $url) { throw "MinGit не найден" }
+          Invoke-WebRequest $url -OutFile mingit.zip
+          Expand-Archive mingit.zip -DestinationPath build\git -Force
+          build\extra\uv.exe --version
+          build\git\cmd\git.exe --version
+      - name: PyInstaller
+        shell: bash
+        run: |
+          sed -i "s/^APP_VERSION = .*/APP_VERSION = \"$VERSION\"/" app/launcher.py
+          pip install pyinstaller
+          pyinstaller --noconfirm --windowed --onedir --name cadv --icon app/icon.ico \
+            --add-binary "build/extra/uv.exe;." --add-data "app/icon-256.png;." app/launcher.py
+          cp -r build/git dist/cadv/_internal/git
+          dist/cadv/cadv.exe --version || true
+      - name: Установщик (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=$env:VERSION" app\cadv.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Проверка установки без окон
+        shell: pwsh
+        run: |
+          Start-Process out\cadv-setup-windows.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\cadv\cadv.exe"
+          if (-not (Test-Path $exe)) { throw "cadv.exe не установлен" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\cadv\_internal\uv.exe")) { throw "нет uv.exe" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\cadv\_internal\git\cmd\git.exe")) { throw "нет git" }
+          Get-ItemProperty "HKCU:\Software\Classes\cadv\shell\open\command"
+      - name: Проверка программы — ставит cadv с build123d и поднимает cadv ui
+        shell: pwsh
+        run: |
+          pip wheel --no-deps -w wheel .
+          $whl = (Get-ChildItem wheel\cadv-*.whl).FullName
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\cadv\cadv.exe" -ArgumentList '--selftest', "`"cadv @ file:///$($whl -replace '\\','/')`"" -Wait -PassThru
+          Get-Content "$env:LOCALAPPDATA\cadv-app\cadv.log" -Tail 25
+          if ($p.ExitCode -ne 0) { throw "selftest: $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cadv-windows
+          path: out/cadv-setup-windows.exe
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Версия
+        run: echo "VERSION=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")" >> $GITHUB_ENV
+      - name: uv для Apple Silicon и Intel
+        run: |
+          mkdir -p build/extra && cd build
+          for a in aarch64 x86_64; do
+            curl -fsSL -o uv-$a.tar.gz https://github.com/astral-sh/uv/releases/latest/download/uv-$a-apple-darwin.tar.gz
+            mkdir -p $a && tar -xzf uv-$a.tar.gz -C $a --strip-components 1
+          done
+          lipo -create aarch64/uv x86_64/uv -output extra/uv
+          lipo -info extra/uv
+      - name: PyInstaller (.app)
+        run: |
+          sed -i '' "s/^APP_VERSION = .*/APP_VERSION = \"$VERSION\"/" app/launcher.py
+          pip install pyinstaller pillow
+          ARCH=universal2
+          lipo -info "$(python -c 'import sys;print(sys.executable)')" | grep -q x86_64 || ARCH=arm64
+          echo "Сборка: $ARCH"
+          pyinstaller --noconfirm --windowed --onedir --name cadv --icon app/icon.png \
+            --osx-bundle-identifier su.cadv.app --target-arch $ARCH \
+            --add-binary "build/extra/uv:." --add-data "app/icon-256.png:." app/launcher.py
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" dist/cadv.app/Contents/Info.plist
+          codesign --force --deep --sign - dist/cadv.app
+          dist/cadv.app/Contents/MacOS/cadv --version
+          dist/cadv.app/Contents/Frameworks/uv --version
+      - name: Проверка программы — ставит cadv с build123d и поднимает cadv ui
+        run: |
+          pip wheel --no-deps -w wheel .
+          whl=$(ls $PWD/wheel/cadv-*.whl)
+          code=0; dist/cadv.app/Contents/MacOS/cadv --selftest "cadv @ file://$whl" || code=$?
+          tail -25 "$HOME/Library/Application Support/cadv-app/cadv.log"
+          exit $code
+      - name: .dmg
+        run: |
+          mkdir -p dmg out && cp -R dist/cadv.app dmg/ && ln -s /Applications dmg/Программы
+          hdiutil create -volname cadv -srcfolder dmg -ov -format UDZO out/cadv-macos.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cadv-macos
+          path: out/cadv-macos.dmg
+
+  release:
+    if: github.ref == 'refs/heads/master'
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Выпуск app-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la out
+          gh release view app-latest >/dev/null 2>&1 || \
+            gh release create app-latest --title "Программа cadv (последняя сборка)" \
+              --notes "Установщики программы cadv для сотрудников. Скачивайте с сайта своего сервера: кнопка «Скачать для Windows / macOS»." --latest=false
+          gh release upload app-latest out/* --clobber
