@@ -25,7 +25,7 @@ export function appLabel(ctx) {
 
 // Кнопка «Открыть в CAD» (программа на компьютере) или «Скачать STEP» (сайт)
 export function openButton(ctx, sha, m, opts = {}) {
-  if (m.error) return h('span.chip.warn', { title: m.error }, icon('alert', 12), 'не строится');
+  if (m.error) return h('button.chip.warn', { title: 'Почему не строится', onclick: () => buildError(m) }, icon('alert', 12), 'не строится');
   if (state.mode === 'local') {
     const def = appLabel(ctx);
     const main = h('button.btn.sm' + (opts.primary ? '.primary' : ''), {
@@ -39,6 +39,19 @@ export function openButton(ctx, sha, m, opts = {}) {
   const main = h('a.btn.sm' + (opts.primary ? '.primary' : ''), { href: modelUrl(ctx, sha, m.id, fmt), download: '', title: 'Скачать и открыть в Fusion, SolidWorks, КОМПАС…' }, m.native ? `.${m.ext}` : 'STEP');
   const more = h('button.btn.sm.caret' + (opts.primary ? '.primary' : ''), { title: 'Другие форматы', onclick: (e) => appMenu(ctx, sha, m, e.currentTarget) }, '▾');
   return h('div.btn-group', main, more);
+}
+
+// Ошибка сборки модели: текст и место в коде
+function buildError(m) {
+  modal(`«${m.name}» не строится`, h('div.form',
+    h('p', h('code', m.error || '')),
+    m.trace ? h('pre.build-trace', m.trace) : null,
+    m.source ? h('p.muted.small', 'Исходник: ', h('span.mono', m.source), '. Исправьте код и соберите ещё раз.') : null), [], { wide: true });
+}
+
+function fmtTime(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  return sec < 60 ? `${sec} с` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }
 
 async function openInCad(ctx, sha, m, app, btn, fmt, remember) {
@@ -61,6 +74,7 @@ function appMenu(ctx, sha, m, anchor) {
     for (const a of slicers) items.push({ label: a.name, icon: 'external', onclick: () => openInCad(ctx, sha, m, a.id, null, 'stl') });
     items.push({ label: 'Программой по умолчанию', icon: 'external', onclick: () => openInCad(ctx, sha, m, 'default', null, m.native ? 'original' : 'step') });
     items.push('sep', { header: 'Файл' });
+    if (!m.native) items.push({ label: 'Скачать STEP', icon: 'download', onclick: () => { location.href = modelUrl(ctx, sha, m.id, 'step') + '&download=1'; } });
     for (const f of m.native ? ['original'] : ['step', 'stl', 'iges']) items.push({ label: `Сохранить ${FMT_LABEL[f]} и показать в папке`, icon: 'download', onclick: () => saveAndReveal(ctx, sha, m, f) });
   } else {
     items.push({ header: 'Скачать' });
@@ -94,11 +108,44 @@ export function view3d(ctx, sha, m, prevSha) {
   return md;
 }
 
-/** Модели версии: группы, 3D, открытие в CAD. opts: {affected, geometry, compact, prevSha, onBuilt} */
+/** Модели версии: группы, 3D, открытие в CAD. opts: {affected, geometry, compact, prevSha, onBuilt, build}
+ *  build — кнопка «Собрать STEP» с ходом сборки (программа на компьютере; по умолчанию для рабочей папки) */
 export function modelsBlock(ctx, sha, opts = {}) {
   const el = h('div.models-block');
   let timer = null;
   let stopped = false;
+  const ref = sha || 'WORK';
+  const withBuild = state.mode === 'local' && (opts.build ?? ref === 'WORK');
+  async function startBuild(btn) {
+    clearTimeout(timer);
+    try { await busy(btn, api(`${ctx.base}/build`, { body: { ref, retry: true } })); } catch (e) { showError(e); }
+    load();
+  }
+  async function cancelBuild(btn) {
+    try { await busy(btn, api(`${ctx.base}/build/cancel`, { body: { ref } })); toast('Сборка остановлена'); } catch (e) { showError(e); }
+  }
+  function buildBar(r, building) {
+    if (!withBuild) return null;
+    const p = r.progress;
+    let text = null;
+    if (building && p) {
+      if (p.phase === 'waiting' || p.phase === 'preparing' || p.total == null) text = 'Готовлю сборку…';
+      else if (!p.total) text = 'Проверяю, что изменилось…';
+      else text = [`Собираю ${Math.min(p.done + 1, p.total)} из ${p.total}`, p.current ? h('b', ` «${p.current.name || p.current.id}»`) : null];
+    } else if (p && p.phase === 'finished' && p.total) {
+      text = `Собрано за ${fmtTime(p.seconds)}: ${p.total - p.failed.length} из ${p.total}` + (p.failed.length ? `, с ошибкой ${p.failed.length}` : '');
+    }
+    const ready = (r.models || []).filter((m) => m.files && m.files.step && !m.native).length;
+    return h('div.build-bar',
+      building ? h('button.btn.sm', { onclick: (e) => cancelBuild(e.currentTarget) }, icon('x', 13), 'Остановить')
+        : h('button.btn.sm.primary', { title: 'Выполнить код build123d текущей рабочей папки (и несохранённые правки) и выгрузить детали и сборки в STEP', onclick: (e) => startBuild(e.currentTarget) }, icon('cube', 13), 'Собрать STEP'),
+      building ? h('span.spin') : null,
+      text ? h('span.build-text', text) : null,
+      building && p ? h('span.muted', fmtTime(p.elapsed)) : null,
+      h('span.grow'),
+      !building && ready ? h('a.btn.sm.ghost', { href: `${ctx.base}/models/${encodeURIComponent(ref)}/zip?fmt=step`, download: '', title: 'Все готовые STEP одним архивом' }, icon('download', 13), `Скачать все STEP (${ready})`) : null,
+      building && p && p.log && p.log.length ? h('div.build-log.muted.small.mono', p.log[p.log.length - 1]) : null);
+  }
   async function load() {
     try {
       const r = await api(`${ctx.base}/models?ref=${encodeURIComponent(sha || 'WORK')}`);
@@ -112,10 +159,12 @@ export function modelsBlock(ctx, sha, opts = {}) {
     const models = r.models || (r.fallback && r.fallback.models) || [];
     const real = r.sha || sha;
     const building = r.state === 'queued' || r.state === 'building';
-    const top = building ? h('div.build-note', h('span.spin'), r.models ? 'Обновляю модели…' : (state.mode === 'local' ? 'Строю модели этой версии…' : 'Сервер готовит STEP и 3D этой версии…'), r.fallback && r.fallback.sha ? h('span.muted', ` пока показана версия ${short(r.fallback.sha)}`) : null)
+    const bar = buildBar(r, building);
+    const top = building && withBuild ? (r.fallback && r.fallback.sha ? h('div.build-note.muted', `пока показана версия ${short(r.fallback.sha)}`) : null)
+      : building ? h('div.build-note', h('span.spin'), r.models ? 'Обновляю модели…' : (state.mode === 'local' ? 'Строю модели этой версии…' : 'Сервер готовит STEP и 3D этой версии…'), r.fallback && r.fallback.sha ? h('span.muted', ` пока показана версия ${short(r.fallback.sha)}`) : null)
       : r.state === 'failed' ? h('div.build-note.err', icon('alert', 14), 'Модели не выгрузились: ', h('code', (r.error || '').split('\n').slice(-3).join(' '))) : null;
     if (!models.length) {
-      clear(el, top, building ? null : h('div.empty-state.small', icon('cube', 28), h('p', 'В этой версии нет моделей'), h('p.muted.small', 'Модели — это скрипты build123d, файлы STEP/STL и родные файлы CAD (Fusion, SolidWorks, КОМПАС…)')));
+      clear(el, bar, top, building ? null : h('div.empty-state.small', icon('cube', 28), h('p', 'В этой версии нет моделей'), h('p.muted.small', 'Модели — это скрипты build123d, файлы STEP/STL и родные файлы CAD (Fusion, SolidWorks, КОМПАС…)')));
       return;
     }
     const aff = new Set(opts.affected || []);
@@ -150,7 +199,7 @@ export function modelsBlock(ctx, sha, opts = {}) {
     }
     const blocks = h('table.tbl.spec', h('thead', h('tr', h('th.num', 'Поз.'), h('th', 'Обозначение'), h('th', 'Наименование'), h('th.num', 'Габарит, мм'), hasMat ? h('th.mat', 'Материал') : null, hasSrc ? h('th.src', 'Исходник') : null, h('th'))),
       h('tbody', rows));
-    clear(el, top, blocks);
+    clear(el, bar, top, blocks);
   }
   el.appendChild(spinner('Ищу модели…'));
   load();
