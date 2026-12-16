@@ -120,7 +120,7 @@ plunge: 100, rpm: 12000, safe_z: 3, tool_angle: 60, depth: 0.25}`.
 
 ## Команды
 
-Программа ставится командой с сайта конторы (`curl -fsSL https://cad.контора.ru/install.sh | sh`) или
+Программа ставится с сайта конторы: установщик для двойного щелчка (`app/launcher.py`) или командой (`curl -fsSL https://cad.контора.ru/install.sh | sh`) или
 `uv tool install --python 3.12 git+https://github.com/MainAlexStark/cadv`.
 
 | Работа с командой | Что делает |
@@ -174,6 +174,8 @@ plunge: 100, rpm: 12000, safe_z: 3, tool_angle: 60, depth: 0.25}`.
 | том `cadv_cadv-data` → `/data` | `cadv.db` (пользователи, лента, запросы на слияние), `repos/<проект>.git`, `cache/` (STEP и 3D версий) |
 | `https://cad.контора.ru/git/<проект>.git` | git-хранилище проекта: логин и пароль сайта или токен из «Настройки → Токены» |
 | `/install.sh`, `/install.ps1`, `/download/` | установка программы сотрудникам (колесо cadv лежит в образе) |
+| `/app/windows`, `/app/macos` | программа cadv для двойного щелчка (из образа, иначе с выпуска `app-latest` на GitHub) |
+| `/api/client` | что ставит и обновляет программа: `{"version", "source", "key"}` |
 
 | Команда | |
 |---|---|

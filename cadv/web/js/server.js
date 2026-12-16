@@ -54,13 +54,26 @@ export function installBlock() {
   const url = state.meta.url;
   const mac = `curl -fsSL ${url}/install.sh | sh`;
   const win = `powershell -c "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm ${url}/install.ps1 | iex"`;
+  const isWin = navigator.platform.toLowerCase().includes('win');
+  // Программа при первом запуске подставит адрес сервера из буфера обмена
+  const get = (os) => h('a.btn' + ((os === 'windows') === isWin ? '.primary' : ''), {
+    href: `/app/${os}`, download: '',
+    onclick: () => { navigator.clipboard?.writeText(url).catch(() => {}); },
+  }, icon('download', 15), os === 'windows' ? 'Скачать для Windows' : 'Скачать для macOS');
   const box = h('div');
   const show = (os) => clear(box, copyBox(os === 'win' ? win : mac, { big: true, msg: 'Команда скопирована — вставьте её в терминал' }),
     h('p.note', os === 'win' ? 'PowerShell (Win → «PowerShell») → вставить → Enter.' : 'Терминал (⌘+Пробел → «Терминал») → вставить → Enter.',
       ' Через пару минут откроется cadv; логин тот же, что на сайте.'));
-  const isWin = navigator.platform.toLowerCase().includes('win');
   show(isWin ? 'win' : 'mac');
-  return h('div.install', seg([{ value: 'mac', label: 'macOS / Linux' }, { value: 'win', label: 'Windows' }], isWin ? 'win' : 'mac', show), box);
+  return h('div.install',
+    h('div.install-get', isWin ? [get('windows'), get('macos')] : [get('macos'), get('windows')]),
+    h('p.note', 'Запустите скачанный файл. Программа спросит адрес сервера — он уже скопирован: ', h('code', url),
+      '. Первый раз она несколько минут скачивает всё нужное, потом открывает cadv в браузере. Логин тот же, что на сайте.'),
+    h('p.note.muted', isWin
+      ? 'Если Windows скажет «Система Windows защитила ваш компьютер» — «Подробнее» → «Выполнить в любом случае».'
+      : 'Откройте .dmg и перетащите cadv в «Программы». Если macOS не даст открыть — «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».'),
+    h('details.install-cli', h('summary.muted.small', 'Установить из терминала'),
+      seg([{ value: 'mac', label: 'macOS / Linux' }, { value: 'win', label: 'Windows' }], isWin ? 'win' : 'mac', show), box));
 }
 function installDialog() {
   modal('Установить cadv на компьютер', h('div',

@@ -90,7 +90,7 @@ def cmd_setup(a, _p):
         cfg.data["server"] = normalize_server(a.server)
         cfg.save()
     try:
-        made = install_launcher()
+        made = install_launcher(app=a.app)
         if made:
             print(f"Ярлык программы: {made}")
     except Exception as e:  # noqa: BLE001 — ярлык не главное
@@ -101,12 +101,18 @@ def cmd_setup(a, _p):
         serve(open_browser=True)
 
 
-def install_launcher() -> str | None:
-    """Ярлык «cadv» (запуск программы) и обработчик ссылок cadv:// для кнопки «Открыть в CAD» на сайте."""
+def install_launcher(app: str | None = None) -> str | None:
+    """Ярлык «cadv» (запуск программы) и обработчик ссылок cadv:// для кнопки «Открыть в CAD» на сайте.
+
+    app — путь к программе cadv (установщик с сайта): ярлык у неё свой, здесь только ссылки cadv://.
+    """
     exe = shutil.which("cadv") or str(Path.home() / ".local" / "bin" / "cadv")
     system = platform.system()
     if system == "Darwin":
-        app = Path.home() / "Applications" / "cadv.app"
+        if app:  # служебный обработчик ссылок; сама программа уже лежит в «Программах»
+            bundle = Path.home() / "Library" / "Application Support" / "cadv-app" / "cadv-links.app"
+        else:
+            bundle = Path.home() / "Applications" / "cadv.app"
         script = f'''on run
   do shell script "nohup '{exe}' ui > /dev/null 2>&1 &"
 end run
@@ -114,14 +120,14 @@ on open location theURL
   do shell script "nohup '{exe}' open-url " & quoted form of theURL & " > /dev/null 2>&1 &"
 end open location
 '''
-        app.parent.mkdir(exist_ok=True)
+        bundle.parent.mkdir(parents=True, exist_ok=True)
         tmp = Path.home() / ".config" / "cadv" / "launcher.applescript"
         tmp.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(script)
-        if app.exists():
-            shutil.rmtree(app)
-        subprocess.run(["osacompile", "-o", str(app), str(tmp)], check=True, capture_output=True)
-        plist = app / "Contents" / "Info.plist"
+        if bundle.exists():
+            shutil.rmtree(bundle)
+        subprocess.run(["osacompile", "-o", str(bundle), str(tmp)], check=True, capture_output=True)
+        plist = bundle / "Contents" / "Info.plist"
         pb = "/usr/libexec/PlistBuddy"
         for cmd in ("Add :CFBundleIdentifier string su.cadv.launcher",
                     "Add :CFBundleURLTypes array", "Add :CFBundleURLTypes:0 dict",
@@ -130,16 +136,19 @@ end open location
                     "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string cadv"):
             subprocess.run([pb, "-c", cmd, str(plist)], capture_output=True)
         subprocess.run(["/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/"
-                        "Support/lsregister", "-f", str(app)], capture_output=True)
-        return str(app)
+                        "Support/lsregister", "-f", str(bundle)], capture_output=True)
+        return None if app else str(bundle)
     if system == "Windows":
         import winreg  # type: ignore[import-not-found]
-        cmd = f'"{exe}" open-url "%1"'
+        # программа с сайта сама передаёт ссылку cadv без окна консоли
+        cmd = f'"{app}" open-url "%1"' if app else f'"{exe}" open-url "%1"'
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\cadv") as k:
             winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:cadv")
             winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\cadv\shell\open\command") as k:
             winreg.SetValueEx(k, "", 0, winreg.REG_SZ, cmd)
+        if app:  # ярлыки делает установщик программы
+            return None
         desktop = Path(os.environ.get("USERPROFILE", Path.home())) / "Desktop"
         bat = desktop / "cadv.bat"
         bat.write_text(f'@echo off\r\nstart "" /min "{exe}" ui\r\n', encoding="utf-8")
@@ -362,6 +371,7 @@ def register(sub) -> None:
     s = sub.add_parser("setup", help="после установки: сервер компании, ярлык, запуск программы")
     s.add_argument("--server")
     s.add_argument("--no-open", action="store_true")
+    s.add_argument("--app", help="служебный: путь к программе cadv (установщик с сайта) — ссылки cadv:// через неё")
     s.set_defaults(fn=cmd_setup, needs_project=False)
 
     s = sub.add_parser("login", help="войти на сервер компании")
