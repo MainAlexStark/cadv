@@ -32,6 +32,8 @@ export function clear(el, ...children) { el.replaceChildren(); append(el, childr
 
 // ------------------------------------------------------------- icons ----
 const P = {
+  sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+  moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
   branch: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
   commit: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 12h6M15 12h6',
   merge: 'M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9v12M6 9a9 9 0 0 0 9 9',
@@ -399,3 +401,24 @@ export const EVENT_KIND = {
   user_disable: 'отключил(а) сотрудника', user_enable: 'включил(а) сотрудника', server_setup: 'запустил(а) сервер',
   download: 'скачал(а)', client_login: 'вошёл(ла) с компьютера', tag: 'отметил(а) версию', settings: 'изменил(а) настройки сервера',
 };
+
+// ------------------------------------------------------------- тема ----
+// Светлая или тёмная. Без выбора — как в системе; выбор хранится в браузере (localStorage cadv-theme).
+const sysDark = () => window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+export function isDark() {
+  const t = document.documentElement.dataset.theme;
+  return t ? t === 'dark' : sysDark();
+}
+export function setTheme(t) {
+  if (t === 'auto' || (t === 'dark') === sysDark()) { delete document.documentElement.dataset.theme; localStorage.removeItem('cadv-theme'); }
+  else { document.documentElement.dataset.theme = t; localStorage.setItem('cadv-theme', t); }
+  window.dispatchEvent(new Event('cadv-theme'));
+}
+export function themeButton() {
+  const b = h('button.icon-btn.theme-btn');
+  const draw = () => { b.title = isDark() ? 'Светлая тема' : 'Тёмная тема'; clear(b, icon(isDark() ? 'sun' : 'moon', 16)); };
+  b.addEventListener('click', () => { setTheme(isDark() ? 'light' : 'dark'); draw(); });
+  window.addEventListener('cadv-theme', draw);
+  draw();
+  return b;
+}
