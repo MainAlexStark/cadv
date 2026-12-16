@@ -22,17 +22,21 @@ jobs:
         shell: bash
         run: echo "VERSION=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")" >> $GITHUB_ENV
       - name: uv и MinGit (git без установки — если на компьютере нет своего)
-        shell: bash
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p build/extra
-          curl -fsSL -o uv.zip https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip
-          unzip -o uv.zip uv.exe -d build/extra
-          url=$(gh api repos/git-for-windows/git/releases/latest --jq '.assets[] | select(.name | test("^MinGit-[0-9.]+-64-bit\\.zip$")) | .browser_download_url')
-          echo "MinGit: $url"
-          curl -fsSL -o mingit.zip "$url"
-          mkdir -p build/git && unzip -q mingit.zip -d build/git
+          New-Item -ItemType Directory -Force build\extra, build\git | Out-Null
+          Invoke-WebRequest https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip -OutFile uv.zip
+          Expand-Archive uv.zip -DestinationPath build\uvzip -Force
+          Copy-Item (Get-ChildItem build\uvzip -Recurse -Filter uv.exe | Select-Object -First 1).FullName build\extra\uv.exe
+          $url = gh api repos/git-for-windows/git/releases/latest --jq '.assets[] | select(.name | test("^MinGit-[0-9.]+-64-bit\\.zip$")) | .browser_download_url'
+          Write-Host "MinGit: $url"
+          if (-not $url) { throw "MinGit не найден" }
+          Invoke-WebRequest $url -OutFile mingit.zip
+          Expand-Archive mingit.zip -DestinationPath build\git -Force
+          build\extra\uv.exe --version
+          build\git\cmd\git.exe --version
       - name: PyInstaller
         shell: bash
         run: |
@@ -85,7 +89,7 @@ jobs:
       - name: PyInstaller (.app)
         run: |
           sed -i '' "s/^APP_VERSION = .*/APP_VERSION = \"$VERSION\"/" app/launcher.py
-          pip install pyinstaller
+          pip install pyinstaller pillow
           ARCH=universal2
           lipo -info "$(python -c 'import sys;print(sys.executable)')" | grep -q x86_64 || ARCH=arm64
           echo "Сборка: $ARCH"
