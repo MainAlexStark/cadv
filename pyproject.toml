@@ -22,7 +22,7 @@ cadv = "cadv.cli:main"
 packages = ["cadv", "cadv.server", "cadv.client"]
 
 [tool.setuptools.package-data]
-cadv = ["web/*.html", "web/*.css", "web/js/*.js", "web/vendor/three/*.js", "web/vendor/three/jsm/*/*.js", "web/vendor/fonts/*"]
+cadv = ["web/*.html", "web/*.css", "web/js/*.js", "web/vendor/three/*.js", "web/vendor/three/jsm/*/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

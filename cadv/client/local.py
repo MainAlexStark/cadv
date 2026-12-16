@@ -267,7 +267,7 @@ def create_app(cfg: Config | None = None) -> Starlette:
     @api
     async def meta(request: Request):
         return {"mode": "local", "version": __version__, "server": cfg.server, "user": cfg.user,
-                "company": cfg.data.get("company") or {"name": "cadv", "accent": "#a8231b"},
+                "company": cfg.data.get("company") or {"name": "cadv", "accent": "#2f5fd0"},
                 "workspace": str(cfg.workspace), "apps": cadapps.detect(), "os": platform.system(),
                 "default_app": cfg.data.get("default_app")}
 
