@@ -13,6 +13,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -93,6 +94,7 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -140,7 +142,8 @@ jobs:
           path: out/cadv-macos.dmg
 
   release:
-    if: github.ref == 'refs/heads/master'
+    # выкладываем то, что собралось: если машины macOS на GitHub заняты, Windows не должен ждать
+    if: ${{ always() && github.ref == 'refs/heads/master' && (needs.windows.result == 'success' || needs.macos.result == 'success') }}
     needs: [windows, macos]
     runs-on: ubuntu-latest
     steps:
