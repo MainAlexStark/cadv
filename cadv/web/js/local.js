@@ -204,6 +204,7 @@ route('/l/:id', async ({ id }, q, tok) => {
       branchBtn,
       h('div.grow'),
       h('button.btn.ghost', { title: 'Обновить', onclick: (e) => busy(e.currentTarget, (async () => { if (s.slug) await api(`${base}/sync`, { body: { what: 'fetch' } }).catch(() => {}); await refresh(); })()) }, icon('sync', 15)),
+      h('button.btn.ghost', { title: 'Собрать STEP и 3D из кода рабочей папки, в том числе из несохранённых правок', onclick: () => buildDialog() }, icon('cube', 15), 'Собрать STEP'),
       h('button.btn.ghost', { onclick: () => api(`${base}/reveal`, { body: {} }) }, icon('folder', 15), 'Папка'),
       s.web_url ? h('a.btn.ghost', { href: s.web_url, target: '_blank' }, icon('external', 15), 'На сайте') : null,
       syncBtn);
@@ -431,6 +432,14 @@ route('/l/:id', async ({ id }, q, tok) => {
       h('div.section-title', icon('cube', 15), 'Модели сейчас'),
       h('p.muted.small', 'Рабочая версия: откройте, поправьте в CAD, сохраните файл — и здесь появятся изменения.'),
       modelsBlock(ctx, 'WORK', {}));
+  }
+
+  // Сборка STEP из кода рабочей папки: ход сборки, ошибки, 3D и скачивание
+  function buildDialog() {
+    const block = modelsBlock(ctx, 'WORK', { build: true });
+    modal('Собрать STEP из кода', h('div',
+      h('p.muted.small', `Ветка «${st.branch || '—'}», рабочая папка${st.files.length ? ' с несохранёнными правками' : ''}. Детали и сборки строятся из кода build123d; неизменённые берутся готовыми. Большие сборки строятся минутами — окно можно закрыть, сборка продолжится.`),
+      block), [], { wide: true, onClose: () => block.stop() });
   }
 
   async function showWorkDiff(f) {

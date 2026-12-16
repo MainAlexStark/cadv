@@ -173,3 +173,65 @@ def test_big_push(server, tmp_path):
     r = git(work, "push", "-q", url.replace("http://", "http://alex:secret123@"), "main:main", check=False)
     assert r.returncode == 0, r.stderr
     assert admin("GET", "/api/projects/big")["project"]["commits"] == 1
+
+
+def test_local_build_step_from_code(tmp_path, monkeypatch):
+    """Программа: «Собрать STEP» из кода рабочей папки (и несохранённых правок) — ход, ошибки, скачивание."""
+    import time
+    import zipfile
+
+    from starlette.testclient import TestClient
+
+    from cadv.client.config import Config
+    from cadv.client.local import create_app
+
+    monkeypatch.setenv("CADV_HOME", str(tmp_path / "home"))
+    cfg = Config()
+    cfg.data["workspace"] = str(tmp_path / "ws")
+    proj = tmp_path / "box"
+    proj.mkdir()
+    (proj / "box.py").write_text("from build123d import *\nresult = Box(10, 20, 30)\n", encoding="utf-8")
+    (proj / "bad.py").write_text("from build123d import *\nresult = Box(1, 1, 1) + nope\n", encoding="utf-8")
+    app = create_app(cfg)
+
+    def wait(c, pid):
+        for _ in range(240):
+            r = c.get(f"/api/l/{pid}/models?ref=WORK").json()
+            if r["state"] not in ("building", "queued"):
+                return r
+            time.sleep(0.5)
+        raise AssertionError("сборка не закончилась")
+
+    with TestClient(app, base_url="http://127.0.0.1:7357", headers={"X-Cadv": "1"}) as c:
+        pid = c.post("/api/local/add", json={"path": str(proj)}).json()["id"]
+        # несохранённая правка: размер 40 вместо 30
+        (proj / "box.py").write_text("from build123d import *\nresult = Box(10, 20, 40)\n", encoding="utf-8")
+        assert c.post(f"/api/l/{pid}/build", json={}).json()["state"] == "building"
+        r = wait(c, pid)
+        by = {m["id"]: m for m in r["models"]}
+        box, bad = by["script:box.py"], by["script:bad.py"]
+        assert sorted(box["summary"]["bbox"]) == [10, 20, 40]
+        assert "step" in box["files"] and "glb" in box["files"]
+        assert "NameError" in bad["error"] and "nope" in (bad.get("trace") or "")
+        p = r["progress"]
+        assert p["phase"] == "finished" and p["total"] == 2 and p["done"] == 2
+        assert [f["id"] for f in p["failed"]] == ["script:bad.py"]
+
+        f = c.get(f"/api/l/{pid}/models/WORK/file?model=script:box.py&fmt=step&download=1")
+        assert f.status_code == 200 and b"ISO-10303-21" in f.content[:200]
+        assert "attachment" in f.headers["content-disposition"]
+        z = c.get(f"/api/l/{pid}/models/WORK/zip?fmt=step")
+        assert z.status_code == 200
+        import io
+        assert zipfile.ZipFile(io.BytesIO(z.content)).namelist() == ["box.step"]
+
+        # без правок: показ не пересобирает, «Собрать» пробует заново только упавшую
+        assert c.get(f"/api/l/{pid}/models?ref=WORK").json()["state"] == "done"
+        c.post(f"/api/l/{pid}/build", json={})
+        r = wait(c, pid)
+        assert r["progress"]["total"] == 1 and len(r["progress"]["failed"]) == 1
+        # исправили ошибку — собирается
+        (proj / "bad.py").write_text("from build123d import *\nresult = Box(1, 1, 1)\n", encoding="utf-8")
+        c.post(f"/api/l/{pid}/build", json={})
+        r = wait(c, pid)
+        assert not any(m.get("error") for m in r["models"])

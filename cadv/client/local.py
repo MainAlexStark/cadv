@@ -48,6 +48,11 @@ class Local:
         self.cfg = cfg or Config()
         self.builds: dict[tuple[str, str], str] = {}  # (pid, ref) → queued|building|done|failed
         self.build_errors: dict[tuple[str, str], str] = {}
+        self.progress: dict[tuple[str, str], dict[str, Any]] = {}  # ход сборки: что строится, сколько готово
+        self.procs: dict[tuple[str, str], subprocess.Popen] = {}
+        self.retrying: dict[tuple[str, str], bool] = {}
+        self.rerun: set[tuple[str, str]] = set()
+        self.work_stamps: dict[str, tuple] = {}  # отпечаток рабочей папки при последней сборке
         self.lock = threading.Lock()
         self.repo_locks: dict[str, threading.Lock] = {}
 
@@ -115,13 +120,24 @@ class Local:
                 return None
         return None
 
-    def export(self, pid: str, ref: str, only: list[str] | None = None, formats: str | None = None) -> None:
-        """Выгрузить модели версии ref (WORK — рабочая папка) в отдельном процессе."""
+    def export(self, pid: str, ref: str, only: list[str] | None = None, formats: str | None = None,
+               retry: bool = False, track: bool = False) -> None:
+        """Выгрузить модели версии ref (WORK — рабочая папка) в отдельном процессе.
+        track — показывать ход сборки (self.progress) и дать её остановить (cancel)."""
         repo = self.repo(pid)
+        key = (pid, ref)
         lock = self.repo_locks.setdefault(pid, threading.Lock())
+        if track:
+            self.progress[key] = {"phase": "waiting", "started": time.time(), "total": None, "done": 0,
+                                  "current": None, "failed": [], "log": []}
         with lock:
             tmp = None
+            prog = self.progress.get(key) if track else None
             try:
+                if prog is not None:
+                    if prog.get("cancel"):
+                        raise RuntimeError("Сборка остановлена")
+                    prog.update(phase="preparing", started=time.time())
                 if ref == WORK:
                     src = repo.path
                 else:
@@ -129,38 +145,128 @@ class Local:
                     src = Path(tmp) / "src"
                     repo.extract(ref, src)
                 cmd = [sys.executable, "-m", "cadv.models", "export", str(src), str(self.store(pid)),
-                       "--index", str(self.index_path(pid, ref))]
+                       "--index", str(self.index_path(pid, ref)), "--progress"]
                 for o in only or []:
                     cmd += ["--only", o]
                 if formats:
                     cmd += ["--formats", formats]
-                env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "MPLBACKEND": "Agg"}
+                if retry:
+                    cmd.append("--retry")
+                env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "MPLBACKEND": "Agg", "PYTHONUNBUFFERED": "1"}
                 if tmp:
                     env["GIT_CEILING_DIRECTORIES"] = tmp
-                proc = subprocess.run(cmd, capture_output=True, env=env, timeout=3600)
-                if proc.returncode != 0 and not only:
-                    raise RuntimeError((proc.stderr or proc.stdout).decode("utf-8", "replace")[-1500:])
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+                if track:
+                    self.procs[key] = proc
+                killer = threading.Timer(2 * 3600, proc.kill)  # зависший скрипт не держит программу вечно
+                killer.daemon = True
+                killer.start()
+                tail: list[str] = []
+                try:
+                    assert proc.stdout is not None
+                    for raw in proc.stdout:
+                        line = raw.decode("utf-8", "replace").rstrip()
+                        if line.startswith("@cadv "):
+                            if prog is not None:
+                                _apply_progress(prog, line[6:])
+                            continue
+                        if line.strip():
+                            tail = (tail + [line])[-60:]
+                            if prog is not None:
+                                prog["log"] = tail[-12:]
+                    rc = proc.wait()
+                finally:
+                    killer.cancel()
+                    self.procs.pop(key, None)
+                if prog is not None and prog.get("cancel"):
+                    raise RuntimeError("Сборка остановлена")
+                if rc != 0 and not only:
+                    raise RuntimeError("\n".join(tail)[-1500:] or f"код выхода {rc}")
             finally:
+                if prog is not None:
+                    prog.update(phase="finished", current=None, seconds=round(time.time() - prog["started"], 1))
                 if tmp:
                     shutil.rmtree(tmp, ignore_errors=True)
 
-    def build_async(self, pid: str, ref: str) -> str:
+    def build_async(self, pid: str, ref: str, retry: bool = False) -> str:
         key = (pid, ref)
         with self.lock:
             if self.builds.get(key) in ("queued", "building"):
+                if retry and not self.retrying.get(key):
+                    self.rerun.add(key)  # идёт обычная сборка — после неё собрать ещё раз, с упавшими
                 return self.builds[key]
             self.builds[key] = "building"
+            self.build_errors.pop(key, None)
+            self.retrying[key] = retry
 
         def run():
-            try:
-                self.export(pid, ref)
-                self.builds[key] = "done"
-                self.build_errors.pop(key, None)
-            except Exception as e:  # noqa: BLE001
-                self.builds[key] = "failed"
-                self.build_errors[key] = str(e)
+            again = retry
+            while True:
+                try:
+                    self.export(pid, ref, retry=again, track=True)
+                    self.builds[key] = "done"
+                    self.build_errors.pop(key, None)
+                except Exception as e:  # noqa: BLE001
+                    self.builds[key] = "failed"
+                    self.build_errors[key] = str(e)
+                with self.lock:
+                    cancelled = (self.progress.get(key) or {}).get("cancel")
+                    if key in self.rerun and not cancelled:
+                        self.rerun.discard(key)
+                        self.builds[key] = "building"
+                        self.retrying[key] = again = True
+                        continue
+                    self.rerun.discard(key)
+                    return
         threading.Thread(target=run, daemon=True).start()
         return "building"
+
+    def cancel(self, pid: str, ref: str) -> bool:
+        prog = self.progress.get((pid, ref))
+        if not prog or prog.get("phase") == "finished":
+            return False
+        prog["cancel"] = True
+        proc = self.procs.get((pid, ref))
+        if proc and proc.poll() is None:
+            proc.kill()
+        return True
+
+    def error_details(self, pid: str, models: list[dict[str, Any]]) -> None:
+        """Подробности ошибок сборки (traceback) — из meta.json рядом с выгрузкой."""
+        for m in models:
+            if m.get("error") and m.get("dir") and "trace" not in m:
+                meta = self.store(pid) / m["dir"] / "meta.json"
+                try:
+                    m["trace"] = json.loads(meta.read_text("utf-8")).get("trace")
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def zip_models(self, pid: str, ref: str, fmt: str) -> Path:
+        """Все готовые модели версии одним архивом (имена — обозначение и наименование)."""
+        import zipfile
+        idx = self.index(pid, ref)
+        if not idx:
+            raise ApiError("Модели ещё не собраны", 404)
+        out = cache_dir() / pid / "zips" / f"{'work' if ref == WORK else ref[:12]}-{fmt}.zip"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        used: set[str] = set()
+        n = 0
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for m in idx.get("models", []):
+                f = (m.get("files") or {}).get(fmt)
+                p = self.store(pid) / m.get("dir", "") / f if f else None
+                if not p or not p.exists():
+                    continue
+                base = _safe_name(f"{m.get('number') or ''} {m.get('name') or m['id']}".strip())
+                name, k = base, 2
+                while name.lower() in used:
+                    name, k = f"{base} ({k})", k + 1
+                used.add(name.lower())
+                z.write(p, f"{name}{p.suffix}")
+                n += 1
+        if not n:
+            raise ApiError(f"Нет готовых файлов {fmt.upper()}", 404)
+        return out
 
     def model_file(self, pid: str, ref: str, model_id: str, fmt: str) -> tuple[Path, dict[str, Any]]:
         """Файл модели версии: готовый с сервера компании, иначе выгрузка на этом компьютере."""
@@ -205,6 +311,39 @@ class Local:
         if fmt not in m.get("files", {}):
             raise ApiError(f"Формат {fmt} для этой модели недоступен")
         return self.store(pid) / m["dir"] / m["files"][fmt], m
+
+
+def _work_stamp(root: Path) -> tuple:
+    """Дешёвый отпечаток рабочей папки (файлы, размеры, время правки): изменилось ли что-то со сборки."""
+    from ..models import SKIP_DIRS
+    items = []
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        for f in files:
+            try:
+                st = os.stat(os.path.join(dirpath, f))
+            except OSError:
+                continue
+            items.append((os.path.relpath(os.path.join(dirpath, f), root), st.st_size, st.st_mtime_ns))
+    items.sort()
+    return (len(items), hash(tuple(items)))
+
+
+def _apply_progress(prog: dict[str, Any], raw: str) -> None:
+    try:
+        ev = json.loads(raw)
+    except ValueError:
+        return
+    kind = ev.get("event")
+    if kind == "plan":
+        prog.update(phase="building", total=ev.get("total", 0), done=0)
+    elif kind == "start":
+        prog["current"] = {"id": ev.get("id"), "name": ev.get("name"), "kind": ev.get("kind"), "since": time.time()}
+    elif kind == "done":
+        prog["done"] = ev.get("i", 0) + 1
+        prog["current"] = None
+        if ev.get("error"):
+            prog["failed"].append({"id": ev.get("id"), "error": ev.get("error")})
 
 
 def _yaml(path: Path) -> dict[str, Any]:
@@ -674,18 +813,70 @@ def create_app(cfg: Config | None = None) -> Starlette:
         idx = L.index(pid, ref)
         state = L.builds.get(key)
         if ref == WORK and state != "building":
-            state = L.build_async(pid, ref)  # рабочая папка меняется — пересобираем при каждом показе
+            stamp = await bg(_work_stamp, repo.path)
+            if idx is None or L.work_stamps.get(pid) != stamp:
+                L.work_stamps[pid] = stamp  # рабочая папка изменилась — пересобираем (готовое берётся из кэша)
+                state = L.build_async(pid, ref)
         elif idx is None and state is None:
             state = L.build_async(pid, ref)
         res: dict[str, Any] = {"sha": ref, "state": "done" if idx and state != "building" else state or "none"}
         if idx:
             res["models"] = idx["models"]
+            L.error_details(pid, res["models"])
         else:
             res["models"] = None
             res["fallback"] = {"models": await bg(discover, repo.path)} if ref == WORK else None
         if state == "failed":
             res["error"] = L.build_errors.get(key)
+        prog = L.progress.get(key)
+        if prog:
+            res["progress"] = {k: v for k, v in prog.items() if k != "cancel"}
+            res["progress"]["elapsed"] = round(time.time() - prog["started"], 1)
         return res
+
+    @api
+    async def build(request: Request):
+        """Собрать STEP (и 3D) из кода: рабочая папка, в том числе несохранённые правки, или любая версия.
+        Модели, которые раньше падали, строятся заново."""
+        pid = request.path_params["pid"]
+        repo = L.repo(pid)
+        b = await body(request)
+        ref = b.get("ref") or WORK
+        if ref != WORK:
+            ref = repo.resolve(ref) or ref
+        if ref == WORK:
+            L.work_stamps[pid] = await bg(_work_stamp, repo.path)
+        state = L.build_async(pid, ref, retry=b.get("retry", True))
+        return {"sha": ref, "state": state}
+
+    @api
+    async def build_cancel(request: Request):
+        pid = request.path_params["pid"]
+        repo = L.repo(pid)
+        b = await body(request)
+        ref = b.get("ref") or WORK
+        if ref != WORK:
+            ref = repo.resolve(ref) or ref
+        return {"ok": L.cancel(pid, ref)}
+
+    async def models_zip(request: Request):
+        try:
+            guard(request)
+            pid = request.path_params["pid"]
+            repo = L.repo(pid)
+            ref = request.path_params["sha"]
+            if ref != WORK:
+                ref = repo.resolve(ref) or ref
+            fmt = request.query_params.get("fmt", "step")
+            if fmt not in ("step", "stl", "glb"):
+                raise ApiError("Формат не поддерживается")
+            path = await bg(L.zip_models, pid, ref, fmt)
+            info = L.project_info(repo.path)
+            label = f"{info.get('branch') or ''} рабочая" if ref == WORK else ref[:7]
+        except ApiError as e:
+            return j({"error": str(e)}, e.status)
+        return FileResponse(path, filename=_safe_name(f"{info['name']} {label} {fmt.upper()}") + ".zip",
+                            headers={"Cache-Control": "no-cache"})
 
     async def model_file(request: Request):
         try:
@@ -695,6 +886,9 @@ def create_app(cfg: Config | None = None) -> Starlette:
             path, m = await bg(L.model_file, pid, request.path_params["sha"], q.get("model", ""), q.get("fmt", "glb"))
         except ApiError as e:
             return j({"error": str(e)}, e.status)
+        if q.get("download"):
+            name = _safe_name(f"{m.get('number') or ''} {m.get('name') or q.get('model')}".strip()) + path.suffix
+            return FileResponse(path, filename=name, headers={"Cache-Control": "no-cache"})
         return FileResponse(path, headers={"Cache-Control": "no-cache"})
 
     @api
@@ -791,6 +985,9 @@ def create_app(cfg: Config | None = None) -> Starlette:
         Route(P + "/publish", publish, methods=["POST"]),
         Route(P + "/models", models),
         Route(P + "/models/{sha}/file", model_file),
+        Route(P + "/models/{sha}/zip", models_zip),
+        Route(P + "/build", build, methods=["POST"]),
+        Route(P + "/build/cancel", build_cancel, methods=["POST"]),
         Route(P + "/open", open_model, methods=["POST"]),
         Route(P + "/reveal", reveal, methods=["POST"]),
         Mount("/static", StaticFiles(directory=str(WEB))),
