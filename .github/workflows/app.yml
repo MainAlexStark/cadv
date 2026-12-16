@@ -63,6 +63,14 @@ jobs:
           if (-not (Test-Path "$env:LOCALAPPDATA\Programs\cadv\_internal\uv.exe")) { throw "нет uv.exe" }
           if (-not (Test-Path "$env:LOCALAPPDATA\Programs\cadv\_internal\git\cmd\git.exe")) { throw "нет git" }
           Get-ItemProperty "HKCU:\Software\Classes\cadv\shell\open\command"
+      - name: Проверка программы — ставит cadv с build123d и поднимает cadv ui
+        shell: pwsh
+        run: |
+          pip wheel --no-deps -w wheel .
+          $whl = (Get-ChildItem wheel\cadv-*.whl).FullName
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\cadv\cadv.exe" -ArgumentList '--selftest', "`"cadv @ file:///$($whl -replace '\\','/')`"" -Wait -PassThru
+          Get-Content "$env:LOCALAPPDATA\cadv-app\cadv.log" -Tail 25
+          if ($p.ExitCode -ne 0) { throw "selftest: $($p.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
           name: cadv-windows
@@ -100,6 +108,13 @@ jobs:
           codesign --force --deep --sign - dist/cadv.app
           dist/cadv.app/Contents/MacOS/cadv --version
           dist/cadv.app/Contents/Frameworks/uv --version
+      - name: Проверка программы — ставит cadv с build123d и поднимает cadv ui
+        run: |
+          pip wheel --no-deps -w wheel .
+          whl=$(ls $PWD/wheel/cadv-*.whl)
+          code=0; dist/cadv.app/Contents/MacOS/cadv --selftest "cadv @ file://$whl" || code=$?
+          tail -25 "$HOME/Library/Application Support/cadv-app/cadv.log"
+          exit $code
       - name: .dmg
         run: |
           mkdir -p dmg out && cp -R dist/cadv.app dmg/ && ln -s /Applications dmg/Программы

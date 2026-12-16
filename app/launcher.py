@@ -159,6 +159,75 @@ def git_ok() -> bool:
         return False
 
 
+def install_cadv(source: str, on_line=lambda _l: None) -> int:
+    """uv tool install cadv (с build123d) в свою папку программы. Возвращает код uv."""
+    uv = find_uv()
+    if not uv:
+        with open(LOG, "a", encoding="utf-8") as log:
+            log.write("uv не найден внутри программы\n")
+        return 127
+    cmd = [uv, "tool", "install", "--force", "--python", "3.12", source]
+    with open(LOG, "a", encoding="utf-8") as log:
+        log.write(f"\n== {time.ctime()} {' '.join(cmd)}\n")
+        log.flush()
+        p = run_hidden(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                       errors="replace")
+        assert p.stdout
+        for line in p.stdout:
+            log.write(line)
+            if line.strip():
+                on_line(line.strip())
+        return p.wait()
+
+
+def setup_cadv(server: str) -> int:
+    """Сервер компании и ссылки cadv:// (через эту программу); ярлыки — у самой программы."""
+    r = subprocess.run([str(cadv_exe()), "setup", "--server", server, "--no-open", "--app", self_exe()],
+                       env=child_env(), creationflags=NO_WINDOW, capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL)
+    with open(LOG, "a", encoding="utf-8") as log:
+        log.write(f"cadv setup: {r.returncode} {r.stdout}{r.stderr}\n")
+    return r.returncode
+
+
+def ui_command() -> list[str]:
+    py = tool_python()
+    cmd = [str(py), "-m", "cadv.cli"] if py.exists() else [str(cadv_exe())]
+    return [*cmd, "ui", "--no-browser", "--port", str(PORT)]
+
+
+def selftest(source: str) -> int:
+    """Проверка в CI без окон: поставить cadv из source, запустить cadv ui, дождаться ответа, выключить."""
+    def say(msg):
+        with open(LOG, "a", encoding="utf-8") as log:
+            log.write(f"[selftest] {msg}\n")
+    code = install_cadv(source)
+    if code != 0 or not cadv_exe().exists():
+        say(f"установка не удалась: {code}")
+        return 1
+    if setup_cadv("https://cad.example.ru") != 0:
+        say("cadv setup не удался")
+        return 1
+    with open(LOG, "a", encoding="utf-8") as log:
+        p = run_hidden(ui_command(), stdout=log, stderr=subprocess.STDOUT)
+        try:
+            for _ in range(240):
+                if ui_running():
+                    with urllib.request.urlopen(urllib.request.Request(
+                            f"http://127.0.0.1:{PORT}/api/meta", headers={"X-Cadv": "1"}), timeout=10) as r:
+                        say("cadv ui отвечает: " + r.read().decode("utf-8")[:200])
+                    return 0
+                if p.poll() is not None:
+                    say(f"cadv ui закрылся: {p.returncode}")
+                    return 1
+                time.sleep(0.5)
+            say("cadv ui не ответил за 2 минуты")
+            return 1
+        finally:
+            p.terminate()
+            p.wait(10)
+
+
 # ------------------------------------------------------------- окно ----
 class App:
     PAPER, INK, MUTED, ACCENT = "#f4efe3", "#1d1b17", "#6b655a", "#9b2c1f"
@@ -334,21 +403,7 @@ class App:
         threading.Thread(target=self.install, args=(info, key), daemon=True).start()
 
     def install(self, info: dict, key: str):
-        uv = find_uv()
-        if not uv:
-            self.post("failed", "Не найден uv внутри программы — переустановите cadv с сайта компании.")
-            return
-        cmd = [uv, "tool", "install", "--force", "--python", "3.12", info["source"]]
-        with open(LOG, "a", encoding="utf-8") as log:
-            log.write(f"\n== {time.ctime()} {' '.join(cmd)}\n")
-            p = run_hidden(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                           errors="replace")
-            assert p.stdout
-            for line in p.stdout:
-                log.write(line)
-                if line.strip():
-                    self.post("progress", line.strip()[:90])
-            code = p.wait()
+        code = install_cadv(info["source"], lambda line: self.post("progress", line[:90]))
         if code != 0 or not cadv_exe().exists():
             self.post("failed", f"Установка не удалась (код {code}). Подробности: {LOG}")
             return
@@ -360,9 +415,7 @@ class App:
     def on_installed(self, key):
         self.st["installed"] = key
         save_state(self.st)
-        # сервер компании, ссылки cadv:// (через этот лаунчер) — без ярлыков: ярлык уже наш
-        subprocess.run([str(cadv_exe()), "setup", "--server", self.st["server"], "--no-open", "--app", self_exe()],
-                       env=child_env(), creationflags=NO_WINDOW, capture_output=True, stdin=subprocess.DEVNULL)
+        setup_cadv(self.st["server"])
         self.on_launch()
 
     def need_git(self):
@@ -388,9 +441,7 @@ class App:
             log = open(LOG, "a", encoding="utf-8")  # noqa: SIM115 — живёт вместе с процессом
             log.write(f"\n== {time.ctime()} cadv ui\n")
             log.flush()
-            py = tool_python()
-            cmd = [str(py), "-m", "cadv.cli"] if py.exists() else [str(cadv_exe())]
-            self.proc = run_hidden([*cmd, "ui", "--no-browser", "--port", str(PORT)],
+            self.proc = run_hidden(ui_command(),
                                    stdout=log, stderr=subprocess.STDOUT)
         self.busy("Запускаю cadv…", self.st.get("server", ""))
 
@@ -456,6 +507,8 @@ def main() -> int:
         return open_url(args[1])
     if args and args[0].startswith("cadv://"):
         return open_url(args[0])
+    if len(args) >= 2 and args[0] == "--selftest":
+        return selftest(args[1])
     if args and args[0] == "--version":
         print(APP_VERSION)
         return 0
