@@ -297,13 +297,16 @@ def selftest(source: str) -> int:
         return 1
     # HTTPS: и сама программа, и cadv в своём окружении проверяют сертификаты по системе
     try:
-        with urllib.request.urlopen("https://api.github.com", timeout=20) as r:
+        with urllib.request.urlopen("https://github.com", timeout=20) as r:
             say(f"HTTPS из программы: {r.status}")
+    except urllib.error.HTTPError as e:  # сертификат проверен, сайт просто ответил ошибкой
+        say(f"HTTPS из программы: {e.code}")
     except Exception as e:  # noqa: BLE001
         say(f"HTTPS из программы не работает: {e}")
         return 1
     r = subprocess.run([str(tool_python()), "-c", "import urllib.request, cadv.cli as c; c.use_system_certificates(); "
-                        "print(urllib.request.urlopen('https://api.github.com', timeout=20).status)"],
+                        "import urllib.error\ntry: print(urllib.request.urlopen('https://github.com', timeout=20).status)\n"
+                        "except urllib.error.HTTPError as e: print(e.code)"],
                        env=child_env(), capture_output=True, text=True, creationflags=NO_WINDOW,
                        stdin=subprocess.DEVNULL)
     say(f"HTTPS из cadv: {r.returncode} {r.stdout.strip()} {r.stderr.strip()[-300:]}")
