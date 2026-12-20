@@ -9,7 +9,7 @@ description = "Версии CAD-проектов для команды: серв
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
-dependencies = ["build123d>=0.9", "PyYAML>=6", "segno>=1.5", "mcp>=1.2", "starlette>=0.37", "uvicorn>=0.29"]
+dependencies = ["build123d>=0.9", "PyYAML>=6", "segno>=1.5", "mcp>=1.2", "starlette>=0.37", "uvicorn>=0.29", "truststore>=0.9"]
 
 [project.optional-dependencies]
 mcp = []  # оставлено для совместимости: mcp теперь в основных зависимостях

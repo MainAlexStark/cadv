@@ -295,6 +295,20 @@ def selftest(source: str) -> int:
     if setup_cadv("https://cad.example.ru") != 0:
         say("cadv setup не удался")
         return 1
+    # HTTPS: и сама программа, и cadv в своём окружении проверяют сертификаты по системе
+    try:
+        with urllib.request.urlopen("https://api.github.com", timeout=20) as r:
+            say(f"HTTPS из программы: {r.status}")
+    except Exception as e:  # noqa: BLE001
+        say(f"HTTPS из программы не работает: {e}")
+        return 1
+    r = subprocess.run([str(tool_python()), "-c", "import urllib.request, cadv.cli as c; c.use_system_certificates(); "
+                        "print(urllib.request.urlopen('https://api.github.com', timeout=20).status)"],
+                       env=child_env(), capture_output=True, text=True, creationflags=NO_WINDOW,
+                       stdin=subprocess.DEVNULL)
+    say(f"HTTPS из cadv: {r.returncode} {r.stdout.strip()} {r.stderr.strip()[-300:]}")
+    if r.returncode != 0:
+        return 1
     with open(LOG, "a", encoding="utf-8") as log:
         p = run_hidden(ui_command(), stdout=log, stderr=subprocess.STDOUT)
         try:
@@ -365,9 +379,11 @@ class App:
         return w
 
     def button(self, parent, text, cmd, primary=False):
+        dark = primary and not MAC  # кнопки macOS не красятся фоном — светлый текст на них не виден
         b = self.tk.Button(parent, text=text, command=cmd, relief="solid", bd=1, padx=12, pady=4,
-                           bg=self.INK if primary else self.PAPER, fg=self.PAPER if primary else self.INK,
-                           activebackground=self.MUTED, activeforeground=self.PAPER, font=self.font,
+                           bg=self.INK if dark else self.PAPER, fg=self.PAPER if dark else self.INK,
+                           activebackground=self.MUTED if dark else self.PAPER,
+                           activeforeground=self.PAPER if dark else self.INK, font=self.font,
                            highlightbackground=self.PAPER, cursor="hand2")
         return b
 
@@ -589,7 +605,25 @@ def open_url(url: str) -> int:
     return run_hidden([str(cadv_exe()), "open-url", url]).wait()
 
 
+def use_system_certificates() -> None:
+    """Python внутри программы на macOS не видит корневые сертификаты системы
+    (CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate). truststore берёт их из
+    Связки ключей macOS и хранилища Windows, в том числе корпоративные; запасной вариант — certifi."""
+    try:
+        import truststore
+        truststore.inject_into_ssl()
+        return
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import certifi
+        os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main() -> int:
+    use_system_certificates()
     args = [a for a in sys.argv[1:] if not a.startswith("-psn_")]  # macOS добавляет -psn_… при запуске из Finder
     if len(args) >= 2 and args[0] == "open-url":
         return open_url(args[1])

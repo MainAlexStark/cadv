@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           sed -i "s/^APP_VERSION = .*/APP_VERSION = \"$VERSION+${GITHUB_SHA::7}\"/" app/launcher.py
-          pip install pyinstaller
+          pip install pyinstaller truststore certifi
           pyinstaller --noconfirm --windowed --onedir --name cadv --icon app/icon.ico \
             --add-binary "build/extra/uv.exe;." --add-data "app/icon-256.png;." app/launcher.py
           cp -r build/git dist/cadv/_internal/git
@@ -138,7 +138,7 @@ jobs:
       - name: PyInstaller (.app)
         run: |
           sed -i '' "s/^APP_VERSION = .*/APP_VERSION = \"$VERSION+${GITHUB_SHA::7}\"/" app/launcher.py
-          pip install pyinstaller pillow
+          pip install pyinstaller pillow truststore certifi
           ARCH=universal2
           lipo -info "$(python -c 'import sys;print(sys.executable)')" | grep -q x86_64 || ARCH=arm64
           echo "Сборка: $ARCH"

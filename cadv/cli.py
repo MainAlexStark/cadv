@@ -353,7 +353,18 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def use_system_certificates() -> None:
+    """HTTPS к серверу компании — по сертификатам системы (Связка ключей macOS, хранилище Windows),
+    а не по файлу OpenSSL, которого у Python из uv на macOS может не быть."""
+    try:
+        import truststore
+        truststore.inject_into_ssl()
+    except Exception:  # noqa: BLE001 — нет truststore: остаётся обычная проверка Python
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    use_system_certificates()
     from .build import BuildError
     from .gitutil import GitError
     from .naming import NamingError
