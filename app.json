@@ -1,0 +1,23 @@
+{
+ "cadv-macos.dmg": {
+  "updated_at": "2026-12-20T10:30:16Z",
+  "size": 57069896,
+  "sha256": "a790d1e1093a6058416388e96938c19bea7a2cd27919c79f3d5762ffb24e6786",
+  "parts": [
+   "https://raw.githubusercontent.com/MainAlexStark/cadv/28108ec7bc84d5ef9e17428b9c1e55eaecb46300/cadv-macos.dmg.00",
+   "https://raw.githubusercontent.com/MainAlexStark/cadv/28108ec7bc84d5ef9e17428b9c1e55eaecb46300/cadv-macos.dmg.01",
+   "https://raw.githubusercontent.com/MainAlexStark/cadv/28108ec7bc84d5ef9e17428b9c1e55eaecb46300/cadv-macos.dmg.02"
+  ]
+ },
+ "cadv-setup-windows.exe": {
+  "updated_at": "2026-12-23T09:23:20Z",
+  "size": 69508188,
+  "sha256": "e6efd35df0120fad197379227aef7e47858cf7c8aadbde0840b8169b7216c2c1",
+  "parts": [
+   "https://raw.githubusercontent.com/MainAlexStark/cadv/28108ec7bc84d5ef9e17428b9c1e55eaecb46300/cadv-setup-windows.exe.00",
+   "https://raw.githubusercontent.com/MainAlexStark/cadv/28108ec7bc84d5ef9e17428b9c1e55eaecb46300/cadv-setup-windows.exe.01",
+   "https://raw.githubusercontent.com/MainAlexStark/cadv/28108ec7bc84d5ef9e17428b9c1e55eaecb46300/cadv-setup-windows.exe.02",
+   "https://raw.githubusercontent.com/MainAlexStark/cadv/28108ec7bc84d5ef9e17428b9c1e55eaecb46300/cadv-setup-windows.exe.03"
+  ]
+ }
+}
