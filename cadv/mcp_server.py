@@ -64,8 +64,47 @@ def make_tools(root: Path) -> dict[str, Any]:
         return _clip(ops.bom(proj(), assembly))
 
     def check(assembly: str | None = None) -> str:
-        """Пересечения в крайних положениях ходов, сборка всех деталей, видимость маркировки."""
+        """Пересечения в крайних положениях ходов, сборка всех деталей, крепёж, видимость маркировки."""
         return _clip(ops.check(proj(), assembly))
+
+    def joints(assembly: str | None = None) -> str:
+        """Крепёж сводкой: соединения сборки, сколько каких винтов, ошибки (нет отверстия, оси не совпали,
+        винт короток) и suggested — готовые строки assembly.bolt(...) для ещё не описанных соединений.
+        Винты по одному с координатами не добавляйте: одна строка bolt() на соединение."""
+        return _clip(ops.joints(proj(), assembly))
+
+    def assembly_source(assembly: str) -> str:
+        """Код сборки (assemblies/<имя>.py). Список сборок — в ответе на неизвестное имя."""
+        from .project import ProjectError
+        asms = proj().assemblies()
+        if assembly not in asms:
+            raise ProjectError(f"Нет сборки {assembly!r}; есть: {', '.join(asms) or '—'}")
+        return asms[assembly].read_text("utf-8")
+
+    def assembly_write(assembly: str, code: str) -> str:
+        """ИЗМЕНЯЕТ репозиторий: записывает assemblies/<имя>.py (переменная assembly = Assembly(...),
+        детали — add(), крепёж — bolt("M5", "ДЕТАЛЬ", "ДЕТАЛЬ С РЕЗЬБОЙ", count=4)) и проверяет крепёж.
+        Если код не выполняется, прежний файл остаётся на месте."""
+        import re
+
+        from .build import BuildError, load_assembly
+        from .project import ProjectError
+        pr = proj()
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", assembly):
+            raise ProjectError("Имя сборки — латиница, цифры и _: axis_z")
+        path = pr.root / "assemblies" / f"{assembly}.py"
+        old = path.read_text("utf-8") if path.exists() else None
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(code, "utf-8")
+        try:
+            load_assembly(pr, assembly)
+        except (BuildError, ProjectError) as e:
+            if old is None:
+                path.unlink()
+            else:
+                path.write_text(old, "utf-8")
+            return _clip({"assembly": assembly, "written": False, "error": str(e)})
+        return _clip({"assembly": assembly, "written": True, "joints": ops.joints(pr, assembly)})
 
     def release(part: str, force: bool = False) -> str:
         """ИЗМЕНЯЕТ репозиторий: выпускает ревизию детали, если изменилась геометрия (коммит + тег)."""
@@ -214,8 +253,8 @@ def make_tools(root: Path) -> dict[str, Any]:
         return _clip(ops.merge(proj(), name))
 
     return {f.__name__: f for f in (
-        parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check,
-        project_init, part_new, vendor_new, part_write, release, release_all, measure, mark,
+        parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check, joints,
+        project_init, part_new, vendor_new, part_write, assembly_source, assembly_write, release, release_all, measure, mark,
         branch_create, branch_merge, assembly_export, team_status, version_save, team_sync, branches_list,
         branch_switch, history, version_restore, part_link)}
 

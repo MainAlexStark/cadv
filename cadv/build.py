@@ -145,6 +145,7 @@ class Assembly:
         self.instances: list[Instance] = []
         self.subassemblies: list[tuple[str, int]] = []
         self.allowed: list[tuple[str, str, float, str]] = []
+        self.bolts: list[Any] = []  # joints.Bolt
 
     def allow(self, a: str, b: str, max_volume: float, reason: str) -> "Assembly":
         """Задуманное пересечение (натяг, посадка, заведомая разница высот): check его не считает ошибкой,
@@ -164,6 +165,16 @@ class Assembly:
     def include(self, assembly_name: str, count: int = 1) -> "Assembly":
         """Вложенная сборка (для BOM)."""
         self.subassemblies.append((assembly_name, count))
+        return self
+
+    def bolt(self, size: str, *parts: str, count: int | None = None, nut: bool = False, washer: bool = False,
+             head: str = "cap") -> "Assembly":
+        """Болтовое соединение одной строкой: size — «M5» (длину подберёт cadv) или «M5x20»; parts — детали
+        по порядку от головки к резьбе (номер, имя покупной, name экземпляра или маска «Каретка X*»).
+        Оси cadv находит сам по соосным отверстиям, координаты не нужны. count — сколько винтов должно выйти.
+        nut=True — сквозной болт с гайкой, washer=True — с шайбами, head — cap | button | hex."""
+        from .joints import Bolt
+        self.bolts.append(Bolt(size, parts, head, nut, washer, count))
         return self
 
     def travel_corners(self) -> list[dict[str, float]]:
@@ -268,6 +279,7 @@ class DisplayCache:
         self.project = project
         self._cache: dict[tuple[str, str | None], tuple[Shape | None, str]] = {}
         self._decals: dict[tuple, Shape | None] = {}
+        self.geometry = GeometryCache(project)  # геометрия без номеров — для расчёта крепежа
         self.from_catalog: set[str] = set()  # покупные, показанные моделью из cadv/catalog.py
 
     @staticmethod
@@ -399,6 +411,11 @@ def assembly_compound(project: Project, key: str, travel: dict[str, float] | Non
             children.append(Compound(label=label, children=[moved, d]))
         else:
             children.append(moved)
+    if la.assembly.bolts:  # крепёж — отдельный узел, его скрывают целиком
+        from .joints import group, solve_all
+        fast = group(solve_all(project, la, cache.geometry, t))
+        if fast is not None:
+            children.append(fast)
     for sub, n in la.assembly.subassemblies:
         for _ in range(n):
             children.append(assembly_compound(project, sub, t, cache, _seen + (key,), placed))

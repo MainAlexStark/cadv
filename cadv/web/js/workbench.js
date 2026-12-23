@@ -25,6 +25,7 @@ function fixName(s) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from([...s].map((c) => c.charCodeAt(0)))); } catch { return s; }
 }
 const nameOf = (o) => fixName(o.userData.name || o.name || '');
+const FAST = 'Крепёж'; // узел с винтами и гайками, имя задаёт cadv/joints.py
 const isMark = (n) => /^номер |^qr/i.test(n);
 
 function meshesOf(o) { const out = []; o.traverse((x) => { if (x.isMesh) out.push(x); }); return out; }
@@ -44,10 +45,10 @@ function buildTree(root) {
       const p = n.match(NUM_RE);
       const ms = meshesOf(c);
       if (!ms.length) return;
-      if (!p && !c.isMesh) {
+      if (!p && !c.isMesh && path[path.length - 1] !== FAST) { // винт из граней — одна деталь, а не узел
         const mark = insts.length;
         const kids = walk(c, path.concat(n || `узел ${i + 1}`));
-        if (kids.length > 1 || (kids.length === 1 && kids[0].type === 'asm')) {
+        if (kids.length > 1 || (kids.length === 1 && (kids[0].type === 'asm' || n === FAST))) {
           asms.push({ type: 'asm', name: n || `Узел ${i + 1}`, children: kids, meshes: ms, obj: c });
           return;
         }
@@ -319,12 +320,15 @@ export function workbench(ctx, opts = {}) {
 
   function renderTree() {
     const t = st.tree;
-    const nParts = t.insts.length;
+    const fast = t.insts.filter((i) => i.path[i.path.length - 1] === FAST);
+    const nParts = t.insts.length - fast.length;
+    const fastOff = fast.length && fast.every((i) => i.meshes.every((m) => st.hidden.has(m)));
     const filter = st.filter.trim().toLowerCase();
     clear(treeHead,
       h('div.wb-th-row', h('b', 'Состав'), h('span.muted', ` · ${nplural(nParts, 'деталь', 'детали', 'деталей')}`), h('div.grow'),
+        fast.length ? h('button.linkish.small', { title: 'Винты, гайки и шайбы', onclick: () => toggleFasteners(fast, fastOff) }, `${fastOff ? 'показать' : 'скрыть'} крепёж (${fast.length})`) : null,
         st.iso ? h('button.linkish.small', { title: 'Показать всё изделие (Esc)', onclick: () => isolate(null) }, `выйти из изоляции`) : null,
-        st.hidden.size ? h('button.linkish.small', { onclick: () => showAll() }, `показать скрытые (${st.hidden.size})`) : null),
+        st.hidden.size > (fastOff ? fast.reduce((a, i) => a + i.meshes.length, 0) : 0) ? h('button.linkish.small', { onclick: () => showAll() }, `показать скрытые (${st.hidden.size})`) : null),
       h('div.wb-th-row',
         h('input.wb-search', { type: 'search', placeholder: 'Найти: номер или название', value: st.filter, oninput: (e) => { st.filter = e.target.value; renderTreeBody(); } }),
         st.status ? h('label.check.small', { title: 'Скрыть детали без изменений' }, h('input', { type: 'checkbox', checked: st.onlyChanges, onchange: (e) => { st.onlyChanges = e.target.checked; renderTreeBody(); } }), 'изменения') : null));
@@ -415,6 +419,10 @@ export function workbench(ctx, opts = {}) {
     if (it) { it.meshes.forEach((m) => st.hidden.delete(m)); st.sel = it; }
     paint(); renderTree(); renderInfo();
     if (it) focus(it); else if (st.status) applyCompare(seq).then(() => { renderTree(); }); else v.api.fit();
+  }
+  function toggleFasteners(fast, off) {
+    fast.forEach((i) => i.meshes.forEach((m) => (off ? st.hidden.delete(m) : st.hidden.add(m))));
+    paint(); renderTree(); renderInfo();
   }
   function showAll() { st.hidden.clear(); st.iso = null; paint(); renderTree(); renderInfo(); }
   function rowMenu(e, it) {

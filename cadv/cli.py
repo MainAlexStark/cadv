@@ -144,6 +144,28 @@ def cmd_check(a, p):
     return 1 if any(i.level == "error" for i in issues) else 0
 
 
+def cmd_joints(a, p):
+    from .ops import joints
+    rows = joints(p, a.assembly)
+    if a.json:
+        return _print_json(rows)
+    for r in rows:
+        print(f"{r['assembly']}:")
+        for j in r["joints"]:
+            kinds = ", ".join(f"{k} — {n} шт." for k, n in j["screws"].items()) or "винтов нет"
+            print(f"  {'✗' if j['issues'] else '✓'} {j['joint']}: {kinds}")
+            for t in j["issues"]:
+                print(f"      {t}")
+        for t in r["blocked_holes"]:
+            print(f"  ! {t}")
+        if r["suggested"]:
+            print("  не описаны, можно добавить в сборку:")
+            for s in r["suggested"]:
+                print(f"    {s['code']}")
+        if not (r["joints"] or r["blocked_holes"] or r["suggested"]):
+            print("  соединений не найдено")
+
+
 def cmd_release(a, p):
     from .ops import release
     pid, _ = _split_ref(a.part)
@@ -307,6 +329,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("check", help="пересечения в крайних положениях, интерфейсы, видимость маркировки")
     s.add_argument("assembly", nargs="?")
     s.set_defaults(fn=cmd_check)
+
+    s = sub.add_parser("joints", help="крепёж: соединения, ошибки, готовые строки для сборки")
+    s.add_argument("assembly", nargs="?")
+    s.set_defaults(fn=cmd_joints)
 
     s = sub.add_parser("release", help="выпустить ревизию (если изменилась геометрия)")
     s.add_argument("part")
