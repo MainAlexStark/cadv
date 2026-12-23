@@ -10,6 +10,7 @@ services:
       context: .
       args:
         BASE: ${CADV_BASE:-python:3.12-slim}
+        PIP_INDEX_URL: ${CADV_PIP_INDEX:-https://pypi.org/simple}
     image: cadv-server
     restart: unless-stopped
     environment:

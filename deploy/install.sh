@@ -11,7 +11,8 @@
 # Принудительно: ... | sudo CADV_PROXY=port CADV_HTTP_PORT=8100 sh
 #
 # Недоступен github.com → код берётся из копии на raw.githubusercontent.com (ветка dist, её пишет .github/workflows/dist.yml).
-# Недоступен Docker Hub → базовые образы берутся с mirror.gcr.io или public.ecr.aws (свой: CADV_BASE=адрес/python:3.12-slim).
+# Недоступен Docker Hub → базовые образы берутся с public.ecr.aws или mirror.gcr.io (свой: CADV_BASE=адрес/python:3.12-slim).
+# Недоступен PyPI → своё зеркало: CADV_PIP_INDEX=https://…/simple
 set -eu
 
 # Всё внутри main: sh читает файл целиком до запуска, и git, обновляя этот же файл, не сломает выполнение.
@@ -32,12 +33,16 @@ die() { printf '\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 net_report() {
   command -v curl >/dev/null 2>&1 || return 0
   echo "  Проверка сети (IPv4 / IPv6):" >&2
-  for h in github.com raw.githubusercontent.com auth.docker.io mirror.gcr.io public.ecr.aws; do
-    v4=нет; v6=нет
-    curl -4 -sS -o /dev/null --connect-timeout 6 --max-time 10 "https://$h/" 2>/dev/null && v4=да
-    curl -6 -sS -o /dev/null --connect-timeout 6 --max-time 10 "https://$h/" 2>/dev/null && v6=да
-    printf '    %-28s %s / %s\n' "$h" "$v4" "$v6" >&2
+  for h in github.com raw.githubusercontent.com auth.docker.io registry-1.docker.io public.ecr.aws mirror.gcr.io \
+           deb.debian.org pypi.org files.pythonhosted.org; do
+    {
+      v4=нет; v6=нет
+      curl -4 -sS -o /dev/null --connect-timeout 6 --max-time 10 "https://$h/" 2>/dev/null && v4=да
+      curl -6 -sS -o /dev/null --connect-timeout 6 --max-time 10 "https://$h/" 2>/dev/null && v6=да
+      printf '    %-28s %s / %s\n' "$h" "$v4" "$v6" >&2
+    } &
   done
+  wait
   dev=$(ip -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)
   [ -z "$dev" ] || echo "    MTU $dev: $(cat "/sys/class/net/$dev/mtu" 2>/dev/null || echo '?')" >&2
 }
@@ -49,6 +54,7 @@ ARG_DOMAIN="${CADV_DOMAIN:-}"
 ARG_PROXY="${CADV_PROXY:-}"
 ARG_PORT="${CADV_HTTP_PORT:-}"
 ARG_BASE="${CADV_BASE:-}"
+ARG_PIP="${CADV_PIP_INDEX:-}"
 
 # 1. Docker и git
 if ! command -v docker >/dev/null 2>&1; then
@@ -145,7 +151,7 @@ else
   say "Версия: cadv $NEW_VER ($NEW_REV)"
 fi
 
-CADV_DOMAIN=""; CADV_PROXY=""; CADV_HTTP_PORT=""
+CADV_DOMAIN=""; CADV_PROXY=""; CADV_HTTP_PORT=""; CADV_PIP_INDEX=""
 [ -f .env ] && . ./.env 2>/dev/null || true
 
 # Домен прежнего просмотрщика cadv (он уже выгравирован в QR на деталях) — из общего Caddyfile
@@ -203,10 +209,25 @@ fi
 HTTP_PORT="${ARG_PORT:-${CADV_HTTP_PORT:-8100}}"
 
 # Базовые образы: первый источник, который отдал образ. Рабочий сайт при неудаче не трогаем.
+# Docker Hub из России отвечает через раз, поэтому к нему три попытки; зеркала сначала проверяем коротким запросом.
+RETRY_PAUSE="${CADV_RETRY_PAUSE:-10}"
 pull_image() {
   for img in "$@"; do
-    if err=$(timeout 900 docker pull -q "$img" 2>&1 >/dev/null); then echo "$img"; return 0; fi
-    warn "Не скачался $img: $(echo "$err" | tail -1)" >&2
+    case "$img" in
+      mirror.gcr.io/*|public.ecr.aws/*)
+        tries=1
+        if command -v curl >/dev/null 2>&1 && ! curl -sS -o /dev/null --connect-timeout 10 --max-time 15 "https://${img%%/*}/v2/" 2>/dev/null; then
+          warn "${img%%/*} не отвечает" >&2; continue
+        fi ;;
+      *) tries=3 ;;
+    esac
+    n=1
+    while :; do
+      if err=$(timeout 300 docker pull -q "$img" 2>&1 >/dev/null); then echo "$img"; return 0; fi
+      warn "Не скачался $img (попытка $n из $tries): $(echo "$err" | tail -1)" >&2
+      [ "$n" -lt "$tries" ] || break
+      n=$((n+1)); sleep "$RETRY_PAUSE"
+    done
   done
   for img in "$@"; do
     if docker image inspect "$img" >/dev/null 2>&1; then
@@ -214,17 +235,18 @@ pull_image() {
     fi
   done
   net_report
+  echo "  Можно указать другое зеркало Docker Hub: … | sudo CADV_BASE=адрес/library/python:3.12-slim sh -s update" >&2
   return 1
 }
 still_works() {
   if docker ps --format '{{.Names}}' | grep -q '^cadv-cadv-'; then echo " Сайт работает на прежней версии."; fi
 }
 say "Скачиваю базовый образ Python…"
-CADV_BASE=$(pull_image $ARG_BASE python:3.12-slim mirror.gcr.io/library/python:3.12-slim public.ecr.aws/docker/library/python:3.12-slim) \
+CADV_BASE=$(pull_image $ARG_BASE python:3.12-slim public.ecr.aws/docker/library/python:3.12-slim mirror.gcr.io/library/python:3.12-slim) \
   || die "Базовый образ не скачался ни из одного источника.$(still_works) Повторите позже"
 CADDY_IMAGE="${CADV_CADDY_IMAGE:-caddy:2}"
 if [ "$PROXY" = caddy ] && ! docker image inspect "$CADDY_IMAGE" >/dev/null 2>&1; then
-  CADDY_IMAGE=$(pull_image caddy:2 mirror.gcr.io/library/caddy:2 public.ecr.aws/docker/library/caddy:2) \
+  CADDY_IMAGE=$(pull_image caddy:2 public.ecr.aws/docker/library/caddy:2 mirror.gcr.io/library/caddy:2) \
     || die "Образ Caddy не скачался ни из одного источника.$(still_works) Повторите позже"
 fi
 CADV_CADDY_IMAGE="$CADDY_IMAGE"
@@ -235,6 +257,7 @@ case "$PROXY" in
   port)   FILES="docker-compose.yml:deploy/compose.port.yml";      PROFILES="" ;;
   *) die "CADV_PROXY: caddy, shared или port" ;;
 esac
+CADV_PIP_INDEX="${ARG_PIP:-${CADV_PIP_INDEX:-https://pypi.org/simple}}"
 cat > .env <<EOF
 CADV_DOMAIN=$DOMAIN
 CADV_PROXY=$PROXY
@@ -242,6 +265,7 @@ CADV_HTTP_PORT=$HTTP_PORT
 COMPOSE_FILE=$FILES
 COMPOSE_PROFILES=$PROFILES
 CADV_BASE=$CADV_BASE
+CADV_PIP_INDEX=$CADV_PIP_INDEX
 CADV_CADDY_IMAGE=$CADV_CADDY_IMAGE
 EOF
 
@@ -263,7 +287,7 @@ if [ "$PROXY" = shared ]; then
 fi
 say "Собираю и запускаю (первый раз — несколько минут)…"
 docker compose build || { warn "Сборка не удалась, пробую ещё раз…"; docker compose build; } \
-  || die "Сборка не удалась (ошибка выше).$(still_works) Повторите позже"
+  || { net_report; false; } || die "Сборка не удалась (ошибка выше).$(still_works) Повторите позже"
 if [ "$PROXY" != caddy ]; then
   docker rm -f "$OURS" >/dev/null 2>&1 || true
 fi

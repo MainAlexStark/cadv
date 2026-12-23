@@ -15,6 +15,7 @@ DOCKER = r"""#!/bin/sh
 echo "$*" >> "$T/docker.log"
 case "$1 $2" in
   "pull -q")
+    if [ -n "${HUB_FLAKY:-}" ] && [ ! -f "$T/flaky" ]; then touch "$T/flaky"; echo "TLS handshake timeout" >&2; exit 1; fi
     case " $PULL_OK " in *" $3 "*) exit 0 ;; esac
     echo "TLS handshake timeout" >&2; exit 1 ;;
   "image inspect") case " $LOCAL " in *" $3 "*) exit 0 ;; esac; exit 1 ;;
@@ -32,6 +33,7 @@ while [ $# -gt 0 ]; do
 done
 case "$url" in
   https://raw.example/dist/cadv-master.bundle) [ -f "$T/raw.bundle" ] && cp "$T/raw.bundle" "$out" ;;
+  https://*/v2/) h=${url#https://}; case " $DEAD " in *" ${h%%/*} "*) exit 28 ;; esac ;;
   *) exit 28 ;;
 esac
 """
@@ -72,7 +74,7 @@ class Box:
         e = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", T=str(self.tmp), CADV_DIR=str(self.dir),
                  CADV_REPO=repo, CADV_RAW="https://raw.example", CADV_DOMAIN="cad.example", CADV_PROXY="port",
                  CADV_INFRA=str(self.tmp / "none"), CADV_OLD_REPOS=str(self.tmp / "none"),
-                 PULL_OK="python:3.12-slim", LOCAL="")
+                 PULL_OK="python:3.12-slim", LOCAL="", DEAD="", CADV_RETRY_PAUSE="0")
         e.update(env)
         r = subprocess.run(["sh", str(ROOT / "deploy/install.sh"), "update"], env=e, capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=60)
@@ -139,6 +141,21 @@ def test_docker_hub_down_uses_mirror(box):
     code, out = box.run(repo=f"file://{box.src}", PULL_OK=mirror)
     assert code == 0, out
     assert f"CADV_BASE={mirror}\n" in (box.dir / ".env").read_text()
+
+
+def test_docker_hub_flaky_is_retried(box):
+    box.installed()
+    code, out = box.run(repo=f"file://{box.src}", HUB_FLAKY="1", CADV_PIP_INDEX="https://pypi.example/simple")
+    assert code == 0, out
+    env = (box.dir / ".env").read_text()
+    assert "CADV_BASE=python:3.12-slim\n" in env and "CADV_PIP_INDEX=https://pypi.example/simple\n" in env
+
+
+def test_dead_mirror_is_skipped(box):
+    box.installed()
+    code, out = box.run(repo=f"file://{box.src}", PULL_OK="", DEAD="mirror.gcr.io", LOCAL="python:3.12-slim")
+    assert code == 0, out
+    assert "mirror.gcr.io не отвечает" in out and "pull -q mirror.gcr.io" not in box.docker()
 
 
 def test_no_registry_uses_local_image(box):
