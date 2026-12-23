@@ -20,3 +20,8 @@ bx = -end - 20 - 3
 bz = H / 2 - (75 / 2 - 12)
 assembly.add("SLD-D-01", loc=Pos(bx, 0, bz))
 assembly.add("NEMA17", loc=Pos(bx - 3, 0, bz - 75 / 2 + 25))
+# крепёж: от головки к резьбе, оси и длины cadv находит сам
+assembly.bolt("M3", "MGN12", "SLD-E-01", count=2)
+assembly.bolt("M3", "SLD-R-01", "MGN12H", count=4)
+assembly.bolt("M4", "SLD-D-01", "SLD-E-01", count=2)
+assembly.bolt("M3", "SLD-D-01", "NEMA17", count=4)

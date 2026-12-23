@@ -470,6 +470,7 @@ def check_assembly(project: Project, key: str, cache: GeometryCache | None = Non
                     vol = common.volume if common is not None else 0.0
                     if vol > 0.01 and not allowed(ia, ib, vol):
                         issues.append(CheckIssue("error", key, f"пересечение {na} и {nb}: {vol:.2f} мм³ ({pos})"))
+        issues += check_joints(project, la, cache)
         issues += _check_marking_visibility(project, la, cache)
     except (BuildError, ProjectError) as e:
         issues.append(CheckIssue("error", key, str(e)))
@@ -484,6 +485,34 @@ def check_assembly(project: Project, key: str, cache: GeometryCache | None = Non
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(snap, ensure_ascii=False, indent=2), "utf-8")
     return issues
+
+
+def check_joints(project: Project, la: LoadedAssembly, cache: GeometryCache) -> list[CheckIssue]:
+    """Крепёж: описанные соединения и отверстия, за которыми сплошная соседняя деталь."""
+    from .joints import blocked_holes, place, solve_all
+
+    placed = place(project, la, cache)
+    issues = [CheckIssue(level, la.key, f"соединение {r.bolt.title}: {text}")
+              for r in solve_all(project, la, cache, placed=placed) for level, text in r.issues]
+    return issues + [CheckIssue("warning", la.key, t) for t in blocked_holes(placed, la.assembly.bolts, project)]
+
+
+def joints(project: Project, assembly: str | None = None) -> list[dict[str, Any]]:
+    """Сводка крепежа по сборкам: соединения, винты, ошибки и чего не хватает в описании."""
+    from .joints import blocked_holes, place, solve_all, suggest
+
+    cache = GeometryCache(project)
+    out = []
+    for key in [assembly] if assembly else list(project.assemblies()):
+        la = load_assembly(project, key)
+        placed = place(project, la, cache)
+        if not placed:
+            continue
+        out.append({"assembly": key,
+                    "joints": [r.to_json() for r in solve_all(project, la, cache, placed=placed)],
+                    "blocked_holes": blocked_holes(placed, la.assembly.bolts, project),
+                    "suggested": suggest(placed, la.assembly.bolts, project)})
+    return out
 
 
 def _check_marking_visibility(project: Project, la: LoadedAssembly, cache: GeometryCache) -> list[CheckIssue]:
@@ -557,6 +586,8 @@ def check(project: Project, assembly: str | None = None) -> list[CheckIssue]:
 
 def bom(project: Project, assembly: str | None = None) -> list[dict[str, Any]]:
     counts: dict[tuple[str, str | None], int] = {}
+    screws: dict[str, int] = {}
+    cache = GeometryCache(project)
 
     def walk(key: str, mult: int, seen: tuple[str, ...]) -> None:
         if key in seen:
@@ -567,6 +598,10 @@ def bom(project: Project, assembly: str | None = None) -> list[dict[str, Any]]:
                 continue
             k = (inst.part_id, str(inst.pinned) if inst.pinned else None)
             counts[k] = counts.get(k, 0) + inst.count * mult
+        if la.assembly.bolts:
+            from .joints import quantities, solve_all
+            for label, n in quantities(solve_all(project, la, cache)).items():
+                screws[label] = screws.get(label, 0) + n * mult
         for sub, n in la.assembly.subassemblies:
             walk(sub, mult * n, seen + (key,))
 
@@ -596,6 +631,9 @@ def bom(project: Project, assembly: str | None = None) -> list[dict[str, Any]]:
             "material": part.material or "", "article": part.article or "", "seller": part.seller or "",
             "status": state,
         })
+    for label, qty in sorted(screws.items()):
+        rows.append({"part": label, "label": "—", "name": label, "rev": "—", "qty": qty, "tech": "крепёж",
+                     "material": "", "article": "", "seller": "", "status": "покупная"})
     return rows
 
 
