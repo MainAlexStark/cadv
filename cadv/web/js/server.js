@@ -516,7 +516,7 @@ function compareBody(ctx, r) {
     h('div.section-title', icon('cube', 15), 'Изменённые модели'),
     (r.affected || []).length ? modelsBlock(ctx, r.head, { affected: r.affected, geometry: r.models && r.models.geometry, onlyAffected: true, prevSha: r.merge_base }) : h('div.muted.pad', 'Модели не менялись'),
     h('div.section-title', icon('history', 15), 'Версии'),
-    h('div.card.flush', r.commits.map((c) => h('a.commit-line', { href: `/p/${ctx.slug}/commit/${c.sha}` }, avatar(c.user, 22, c.author), h('span.grow', c.subject), h('span.muted.small', c.user ? c.user.name : c.author, ' · ', ago(c.ts)), h('code.muted', short(c.sha))))),
+    h('div.card.flush', r.commits.map((c) => h('a.commit-line', { href: `/p/${ctx.slug}/commit/${c.sha}` }, avatar(c.user, 22, c.author), h('span.grow', c.subject), agentChip(c), h('span.muted.small', c.user ? c.user.name : c.author, ' · ', ago(c.ts)), h('code.muted', short(c.sha))))),
     h('div.section-title', icon('file', 15), 'Файлы'),
     filesBlock(ctx, r.files, r.merge_base, r.head));
 }
@@ -616,7 +616,7 @@ route('/p/:slug/merges/:n', async ({ slug, n }, q, tok) => {
   } else if (tab === 'models') {
     content.append((r.affected || []).length ? modelsBlock(ctx, r.head_sha, { affected: r.affected, geometry: r.models && r.models.geometry, onlyAffected: true, prevSha: r.base_sha }) : h('p.muted', 'Модели не менялись'));
   } else if (tab === 'commits') {
-    content.append(h('div.card.flush', (r.commits || []).map((c) => h('a.commit-line', { href: `/p/${slug}/commit/${c.sha}` }, h('code.muted', short(c.sha)), h('span.grow', c.subject), h('span.muted.small', c.user ? shortName(c.user.name) : shortName(c.author), ' · ', ago(c.ts))))));
+    content.append(h('div.card.flush', (r.commits || []).map((c) => h('a.commit-line', { href: `/p/${slug}/commit/${c.sha}` }, h('code.muted', short(c.sha)), h('span.grow', c.subject), agentChip(c), h('span.muted.small', c.user ? shortName(c.user.name) : shortName(c.author), ' · ', ago(c.ts))))));
   } else {
     content.append(filesBlock(ctx, r.files || [], r.base_sha, r.head_sha));
   }
@@ -689,7 +689,7 @@ async function showFile(project, ref, e) {
     clear(body, h('p.muted', 'Двоичный файл ', bytes(e.size), '. Модели смотрите на вкладке «Модели».'));
   }
   const log = await api(`/api/projects/${project.slug}/log?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(e.path)}&limit=15`);
-  clear(hist, h('div.section-title', icon('history', 14), 'Кто менял этот файл'), log.log.map((c) => h('a.commit-line', { href: `/p/${project.slug}/commit/${c.sha}` }, avatar(c.user, 20, c.author), h('span.grow', c.subject), h('span.muted.small', c.user ? c.user.name : c.author, ' · ', ago(c.ts)))));
+  clear(hist, h('div.section-title', icon('history', 14), 'Кто менял этот файл'), log.log.map((c) => h('a.commit-line', { href: `/p/${project.slug}/commit/${c.sha}` }, avatar(c.user, 20, c.author), h('span.grow', c.subject), agentChip(c), h('span.muted.small', c.user ? c.user.name : c.author, ' · ', ago(c.ts)))));
 }
 
 // ---- активность проекта

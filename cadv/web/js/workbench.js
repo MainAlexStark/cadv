@@ -4,7 +4,7 @@
 // поэтому вложенность, количество и ревизии видны без отдельного запроса. Клик по строке
 // подсвечивает деталь в 3D, клик по детали в 3D — строку. Сравнение двух версий —
 // здесь же: детали раскрашиваются по состоянию (изменена, смещена, новая, снята).
-import { h, icon, api, clear, short, ago, shortName, popover, closePopovers, contextAt, nplural } from './core.js';
+import { h, icon, agentChip, api, clear, short, ago, shortName, popover, closePopovers, contextAt, nplural } from './core.js';
 import { viewer3d, loadObject } from './viewer.js';
 import { modelUrl, openButton, view3d, KIND_LABEL } from './commit.js';
 
@@ -147,7 +147,7 @@ export function workbench(ctx, opts = {}) {
         h('span.mono', short(c.sha)),
         h('span.wb-subj', c.subject),
         h('span.wb-refs', (c.refs || []).filter((r) => r.type === 'branch' || r.type === 'tag').map((r) => h('span.ref-pill.small', r.name))),
-        h('span.muted.nw', `${shortName(c.user ? c.user.name : c.author)} · ${ago(c.ts).replace(' назад', '')}`),
+        h('span.muted.nw', agentChip(c), ` ${shortName(c.user ? c.user.name : c.author)} · ${ago(c.ts).replace(' назад', '')}`),
         h('span.muted.num', `${st.versions.length - i}`))));
     popover(anchor, h('div.popover.wb-pop', list));
     const on = list.querySelector('.on');

@@ -52,7 +52,8 @@ def commit(root: Path, paths: list[str], message: str) -> str | None:
     git(root, "add", "--", *paths)
     if not git(root, "diff", "--cached", "--name-only"):
         return None
-    git(root, "commit", "-q", "-m", message)
+    from .vcs import signed
+    git(root, "commit", "-q", "-m", signed(message))
     return head(root)
 
 
