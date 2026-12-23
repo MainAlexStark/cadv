@@ -6,7 +6,11 @@
 # Затем: docker compose up -d, откройте https://ВАШ_ДОМЕН и создайте администратора.
 services:
   cadv:
-    build: .
+    build:
+      context: .
+      args:
+        BASE: ${CADV_BASE:-python:3.12-slim}
+        PIP_INDEX_URL: ${CADV_PIP_INDEX:-https://pypi.org/simple}
     image: cadv-server
     restart: unless-stopped
     environment:
@@ -17,7 +21,7 @@ services:
       - cadv-data:/data
 
   caddy:
-    image: caddy:2
+    image: ${CADV_CADDY_IMAGE:-caddy:2}
     profiles: [caddy]
     restart: unless-stopped
     depends_on: [cadv]
