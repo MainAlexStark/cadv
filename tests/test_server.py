@@ -289,3 +289,57 @@ def test_app_mirror_keeps_installers_fresh(tmp_path, monkeypatch):
 
     m.remote = None  # GitHub недоступен — раздаём скачанное
     assert m.local("cadv-setup-windows.exe").read_bytes() == b"v2!"
+
+
+def _app_copy(tmp_path, monkeypatch, data, updated_at="2026-01-02T00:00:00Z"):
+    """Копия установщика, как её публикует app.yml (app/mirror.py), по адресам file://."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("app_mirror", Path(__file__).parents[1] / "app/mirror.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    name = "cadv-setup-windows.exe"
+    files, out = tmp_path / "files", tmp_path / "out"
+    files.mkdir(exist_ok=True)
+    (files / name).write_bytes(data)
+    mod.split(files, [{"name": name, "size": len(data), "updated_at": updated_at}], out, part=4)
+    mod.set_base(out / "app.json", (out / "parts").as_uri())
+    monkeypatch.setenv("CADV_APP_FALLBACK", (out / "app.json").as_uri())
+    return name, out
+
+
+def test_app_mirror_without_github(tmp_path, monkeypatch):
+    from cadv.server.appdist import AppMirror
+    name, out = _app_copy(tmp_path, monkeypatch, b"0123456789")
+    m = AppMirror(tmp_path / "cache")
+    m.checked = time.time()
+
+    monkeypatch.setattr(m, "_github", lambda: None)  # не отвечает и API
+    m._check()
+    assert m.local(name).read_bytes() == b"0123456789"
+
+    # API отвечает, а сам файл с github.com не скачивается
+    _app_copy(tmp_path, monkeypatch, b"abcdefghijk", "2026-01-03T00:00:00Z")
+    gone = {"updated_at": "2026-01-03T00:00:00Z", "size": 11, "url": (tmp_path / "нет").as_uri()}
+    monkeypatch.setattr(m, "_github", lambda: {name: dict(gone)})
+    m._check()
+    assert m.local(name).read_bytes() == b"abcdefghijk"
+
+    # копия отстала от скачанного — назад не откатываемся
+    _app_copy(tmp_path, monkeypatch, b"0123456789")
+    monkeypatch.setattr(m, "_github", lambda: None)
+    m._check()
+    assert m.local(name).read_bytes() == b"abcdefghijk"
+
+
+def test_app_mirror_rejects_broken_copy(tmp_path, monkeypatch):
+    from cadv.server.appdist import AppMirror
+    name, out = _app_copy(tmp_path, monkeypatch, b"0123456789")
+    m = AppMirror(tmp_path / "cache")
+    m.checked = time.time()
+    monkeypatch.setattr(m, "_github", lambda: None)
+    m._check()
+
+    _app_copy(tmp_path, monkeypatch, b"abcdefghij", "2026-01-03T00:00:00Z")
+    (out / "parts" / f"{name}.01").write_bytes(b"XXXX")
+    m._check()
+    assert m.local(name).read_bytes() == b"0123456789"  # испорченное не берём, раздаём прежнее
