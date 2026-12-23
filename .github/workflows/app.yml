@@ -175,3 +175,47 @@ jobs:
             gh release create app-latest --title "Программа cadv (последняя сборка)" --latest=false \
               --notes "Установщики программы cadv для сотрудников. Скачивайте с сайта своего сервера: кнопка «Скачать для Windows / macOS»." || true
           gh release upload app-latest out/cadv-macos.dmg --clobber
+
+  # Копия выпуска для серверов, которым недоступен github.com (cadv/server/appdist.py берёт её с raw.githubusercontent.com).
+  # Куски лежат вне веток (refs/app/files), чтобы не утяжелять git clone; в ветке app-dist — только app.json с адресами.
+  mirror:
+    needs: [windows, macos]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: app-mirror-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Куски и app.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/$GH_REPO/releases/tags/app-latest" --jq '[.assets[] | {name, size, updated_at}]' > /tmp/assets.json
+          gh release download app-latest -p cadv-setup-windows.exe -p cadv-macos.dmg -D /tmp/files
+          python3 app/mirror.py split /tmp/files /tmp/assets.json /tmp/out
+          cp app/mirror.py /tmp/mirror.py
+          cat /tmp/out/app.json
+      - name: Опубликовать (только master)
+        if: github.ref == 'refs/heads/master'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan app-files
+          git rm -rfq . && git clean -fdxq
+          cp /tmp/out/parts/* .
+          git add .
+          git commit -qm "Куски программы cadv"
+          git push -f origin HEAD:refs/app/files
+          base="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$(git rev-parse HEAD)"
+          python3 /tmp/mirror.py manifest /tmp/out/app.json "$base"
+          for f in *; do  # отдаёт ли raw каждый кусок целым — до того, как о них узнают серверы
+            curl -fsSL --retry 5 --retry-all-errors "$base/$f" | cmp - "$f"
+          done
+          git checkout -q --orphan app-dist
+          git rm -rfq . && git clean -fdxq
+          cp /tmp/out/app.json .
+          git add app.json
+          git commit -qm "Адреса кусков программы cadv"
+          git push -f origin app-dist
