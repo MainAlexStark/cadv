@@ -169,6 +169,11 @@ plunge: 100, rpm: 12000, safe_z: 3, tool_angle: 60, depth: 0.25}`.
 
 Выбрать вручную: `curl … | sudo CADV_PROXY=port CADV_HTTP_PORT=8200 sh`.
 
+Если серверу недоступен `github.com`, установщик берёт код из копии на `raw.githubusercontent.com` (ветка `dist`, её обновляет
+`.github/workflows/dist.yml` на каждый push в `master`). Если недоступен Docker Hub, базовые образы берутся с `mirror.gcr.io` или
+`public.ecr.aws`; свой адрес — `CADV_BASE=реестр/python:3.12-slim`. Если не вышло ниоткуда, сайт остаётся на прежней версии, а
+установщик печатает, какие адреса отвечают по IPv4 и IPv6.
+
 | Где | Что |
 |---|---|
 | том `cadv_cadv-data` → `/data` | `cadv.db` (пользователи, лента, запросы на слияние), `repos/<проект>.git`, `cache/` (STEP и 3D версий) |

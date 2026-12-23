@@ -9,6 +9,9 @@
 #   общий Caddy MCP-серверов          → блок в /opt/infrastructure/Caddyfile, сеть mcp-network (CADV_PROXY=shared)
 #   заняты другим (nginx, Apache…)    → cadv на 127.0.0.1:8100 и готовый блок для вашего прокси (CADV_PROXY=port)
 # Принудительно: ... | sudo CADV_PROXY=port CADV_HTTP_PORT=8100 sh
+#
+# Недоступен github.com → код берётся из копии на raw.githubusercontent.com (ветка dist, её пишет .github/workflows/dist.yml).
+# Недоступен Docker Hub → базовые образы берутся с mirror.gcr.io или public.ecr.aws (свой: CADV_BASE=адрес/python:3.12-slim).
 set -eu
 
 # Всё внутри main: sh читает файл целиком до запуска, и git, обновляя этот же файл, не сломает выполнение.
@@ -19,10 +22,25 @@ BRANCH="${CADV_BRANCH:-master}"
 DIR="${CADV_DIR:-/opt/cadv}"
 INFRA="${CADV_INFRA:-/opt/infrastructure}"
 OLD="${CADV_OLD_REPOS:-/var/lib/cadv/repos}"
+RAW="${CADV_RAW:-$(echo "$REPO" | sed -e 's#^https://github.com/#https://raw.githubusercontent.com/#' -e 's#\.git$##')}"
 
 say() { printf '\033[1;34m▸\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m! %s\033[0m\n' "$*"; }
 die() { printf '\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
+
+# Что с сетью у сервера: печатаем, когда скачать не удалось ниоткуда
+net_report() {
+  command -v curl >/dev/null 2>&1 || return 0
+  echo "  Проверка сети (IPv4 / IPv6):" >&2
+  for h in github.com raw.githubusercontent.com auth.docker.io mirror.gcr.io public.ecr.aws; do
+    v4=нет; v6=нет
+    curl -4 -sS -o /dev/null --connect-timeout 6 --max-time 10 "https://$h/" 2>/dev/null && v4=да
+    curl -6 -sS -o /dev/null --connect-timeout 6 --max-time 10 "https://$h/" 2>/dev/null && v6=да
+    printf '    %-28s %s / %s\n' "$h" "$v4" "$v6" >&2
+  done
+  dev=$(ip -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)
+  [ -z "$dev" ] || echo "    MTU $dev: $(cat "/sys/class/net/$dev/mtu" 2>/dev/null || echo '?')" >&2
+}
 
 [ "$(id -u)" = 0 ] || die "Запустите от root: curl -fsSL … | sudo sh"
 
@@ -30,6 +48,7 @@ die() { printf '\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 ARG_DOMAIN="${CADV_DOMAIN:-}"
 ARG_PROXY="${CADV_PROXY:-}"
 ARG_PORT="${CADV_HTTP_PORT:-}"
+ARG_BASE="${CADV_BASE:-}"
 
 # 1. Docker и git
 if ! command -v docker >/dev/null 2>&1; then
@@ -50,14 +69,52 @@ OLD_REV="${CADV_OLD_REV:-}"; OLD_SHA="${CADV_OLD_SHA:-}"; OLD_VER="${CADV_OLD_VE
 if [ -z "${CADV_INSTALL_FRESH:-}" ] && [ -d "$DIR/.git" ]; then
   OLD_REV=$(rev); OLD_SHA=$(git -C "$DIR" rev-parse HEAD 2>/dev/null || true); OLD_VER=$(ver)
 fi
-if [ -n "${CADV_INSTALL_FRESH:-}" ]; then
-  :  # код уже обновлён запустившей нас копией
-elif [ -d "$DIR/.git" ]; then
-  say "Обновляю $DIR…"
-  git -C "$DIR" fetch -q origin "$BRANCH" && git -C "$DIR" checkout -q -f -B "$BRANCH" FETCH_HEAD
-else
-  say "Скачиваю cadv в $DIR…"
-  git clone -q --depth 1 -b "$BRANCH" "$REPO" "$DIR"
+
+# Отвечает ли git-сервер. Без проверки git ждёт зависшее соединение по пять минут.
+repo_ok() {
+  case "$REPO" in https://*) ;; *) return 0 ;; esac
+  command -v curl >/dev/null 2>&1 || return 0
+  curl $1 -fsS -o /dev/null --connect-timeout 15 --max-time 30 "$REPO/info/refs?service=git-upload-pack" 2>/dev/null
+}
+# get_code <откуда> [-4]: новая установка — clone, обновление — fetch и переход на скачанное
+get_code() {
+  if [ -d "$DIR/.git" ]; then
+    timeout 600 git -C "$DIR" fetch -q ${2:-} "$1" "$BRANCH" || return 1
+    # Копия на raw может на несколько минут отставать от того, что уже стоит, — назад не откатываемся
+    if [ "$1" != "$REPO" ] && [ "$(git -C "$DIR" log -1 --format=%ct FETCH_HEAD)" -lt "$(git -C "$DIR" log -1 --format=%ct HEAD)" ]; then
+      return 0
+    fi
+    git -C "$DIR" checkout -q -f -B "$BRANCH" FETCH_HEAD
+  elif [ "$1" = "$REPO" ]; then
+    timeout 600 git clone -q ${2:-} --depth 1 -b "$BRANCH" "$REPO" "$DIR"
+  else
+    git clone -q -b "$BRANCH" "$1" "$DIR" && git -C "$DIR" remote set-url origin "$REPO"
+  fi
+}
+get_code_raw() {
+  case "$RAW" in "$REPO") return 1 ;; esac
+  bundle=$(mktemp)
+  if curl -fsSL --connect-timeout 15 --max-time 600 --retry 2 -o "$bundle" "$RAW/dist/cadv-$BRANCH.bundle" && get_code "$bundle"; then
+    rm -f "$bundle"
+  else
+    rm -f "$bundle"; return 1
+  fi
+}
+
+if [ -z "${CADV_INSTALL_FRESH:-}" ]; then  # иначе код уже обновлён запустившей нас копией
+  if [ -d "$DIR/.git" ]; then say "Обновляю $DIR…"; else say "Скачиваю cadv в $DIR…"; fi
+  if repo_ok "" && get_code "$REPO"; then :
+  elif repo_ok -4 && get_code "$REPO" -4; then :
+  else
+    warn "Не удалось скачать с $REPO — беру копию кода с $RAW"
+    if ! get_code_raw; then
+      net_report
+      if [ -n "$OLD_SHA" ]; then
+        die "Новую версию скачать не удалось. Ничего не менял: cadv $OLD_VER ($OLD_REV) работает как раньше. Повторите позже"
+      fi
+      die "Код cadv скачать не удалось. Повторите позже"
+    fi
+  fi
 fi
 cd "$DIR"
 
@@ -145,6 +202,33 @@ if [ -z "$PROXY" ]; then
 fi
 HTTP_PORT="${ARG_PORT:-${CADV_HTTP_PORT:-8100}}"
 
+# Базовые образы: первый источник, который отдал образ. Рабочий сайт при неудаче не трогаем.
+pull_image() {
+  for img in "$@"; do
+    if err=$(timeout 900 docker pull -q "$img" 2>&1 >/dev/null); then echo "$img"; return 0; fi
+    warn "Не скачался $img: $(echo "$err" | tail -1)" >&2
+  done
+  for img in "$@"; do
+    if docker image inspect "$img" >/dev/null 2>&1; then
+      warn "Беру $img, скачанный раньше" >&2; echo "$img"; return 0
+    fi
+  done
+  net_report
+  return 1
+}
+still_works() {
+  if docker ps --format '{{.Names}}' | grep -q '^cadv-cadv-'; then echo " Сайт работает на прежней версии."; fi
+}
+say "Скачиваю базовый образ Python…"
+CADV_BASE=$(pull_image $ARG_BASE python:3.12-slim mirror.gcr.io/library/python:3.12-slim public.ecr.aws/docker/library/python:3.12-slim) \
+  || die "Базовый образ не скачался ни из одного источника.$(still_works) Повторите позже"
+CADDY_IMAGE="${CADV_CADDY_IMAGE:-caddy:2}"
+if [ "$PROXY" = caddy ] && ! docker image inspect "$CADDY_IMAGE" >/dev/null 2>&1; then
+  CADDY_IMAGE=$(pull_image caddy:2 mirror.gcr.io/library/caddy:2 public.ecr.aws/docker/library/caddy:2) \
+    || die "Образ Caddy не скачался ни из одного источника.$(still_works) Повторите позже"
+fi
+CADV_CADDY_IMAGE="$CADDY_IMAGE"
+
 case "$PROXY" in
   caddy)  FILES="docker-compose.yml";                              PROFILES="caddy" ;;
   shared) FILES="docker-compose.yml:deploy/compose.shared.yml";    PROFILES="" ;;
@@ -157,6 +241,8 @@ CADV_PROXY=$PROXY
 CADV_HTTP_PORT=$HTTP_PORT
 COMPOSE_FILE=$FILES
 COMPOSE_PROFILES=$PROFILES
+CADV_BASE=$CADV_BASE
+CADV_CADDY_IMAGE=$CADV_CADDY_IMAGE
 EOF
 
 case "$PROXY" in
@@ -175,11 +261,13 @@ esac
 if [ "$PROXY" = shared ]; then
   docker network inspect mcp-network >/dev/null 2>&1 || docker network create mcp-network >/dev/null
 fi
+say "Собираю и запускаю (первый раз — несколько минут)…"
+docker compose build || { warn "Сборка не удалась, пробую ещё раз…"; docker compose build; } \
+  || die "Сборка не удалась (ошибка выше).$(still_works) Повторите позже"
 if [ "$PROXY" != caddy ]; then
   docker rm -f "$OURS" >/dev/null 2>&1 || true
 fi
-say "Собираю и запускаю (первый раз — несколько минут)…"
-docker compose up -d --build --remove-orphans
+docker compose up -d --remove-orphans
 
 say "Жду сервер…"
 i=0

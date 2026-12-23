@@ -1,5 +1,5 @@
 # Сервер cadv компании: сайт, git-хранилище проектов, выгрузка моделей в STEP/3D.
-# Если Docker Hub недоступен: docker compose build --build-arg BASE=mirror.gcr.io/library/python:3.12-slim
+# Если Docker Hub недоступен, deploy/install.sh сам берёт образ с зеркала (CADV_BASE в .env).
 ARG BASE=python:3.12-slim
 FROM ${BASE}
 

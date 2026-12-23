@@ -1,0 +1,36 @@
+# Копия кода для серверов, которым недоступен github.com: git bundle ветки master в ветке dist.
+# deploy/install.sh берёт её с raw.githubusercontent.com — оттуда же, откуда скачивается сам.
+# В ветке dist всегда один коммит, история не копится.
+name: dist
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dist
+
+jobs:
+  bundle:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - run: |
+          git bundle create /tmp/cadv-master.bundle master
+          git bundle verify /tmp/cadv-master.bundle
+          sha=$(git rev-parse --short HEAD)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan dist
+          git rm -rfq .
+          cp /tmp/cadv-master.bundle .
+          git add cadv-master.bundle
+          git commit -qm "Копия master $sha для установки без github.com"
+          git push -f origin dist
