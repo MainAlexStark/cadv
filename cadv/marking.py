@@ -127,6 +127,13 @@ def resolve_font(tech: str, cfg: dict[str, Any] | None) -> str | None:
     return cfg.get("font", DEFAULTS.get(tech, {}).get("font"))
 
 
+def released_font(manifest: dict[str, Any], tech: str, cfg: dict[str, Any] | None) -> str | None:
+    """Шрифт номера готовой ревизии: фрезерные выпуски до однолинейного шрифта (без engrave.nc) — контурные."""
+    if tech == "mill" and "engrave.nc" not in (manifest.get("files") or {}):
+        return None
+    return resolve_font(tech, cfg)
+
+
 def stroke_width(tech: str, cfg: dict[str, Any] | None) -> float:
     """Ширина штриха однолинейного шрифта: канавка V-фрезы на глубине гравировки."""
     from .stroke import v_bit_width

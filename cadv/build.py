@@ -333,13 +333,13 @@ class DisplayCache:
             from build123d import Color, Pos, extrude
 
             from .marking import (
-                DEFAULTS, LASER_VIEW_DEPTH, marking_sketch, placement_from_json, resolve_font, stroke_width,
+                DEFAULTS, LASER_VIEW_DEPTH, marking_sketch, placement_from_json, released_font, stroke_width,
             )
             try:
                 pl = placement_from_json(mk, part.tech, cfg)
                 depth = LASER_VIEW_DEPTH if part.tech == "laser" else float(
                     cfg.get("depth", DEFAULTS[part.tech]["depth"]))
-                sk = marking_sketch(pl, resolve_font(part.tech, cfg), stroke_width(part.tech, cfg))
+                sk = marking_sketch(pl, released_font(rev.manifest, part.tech, cfg), stroke_width(part.tech, cfg))
                 n = pl.normal_vec
                 out = Pos(*(n * -0.02)) * extrude(sk, amount=-(depth - 0.03))
                 out.label = f"номер {mk['text']}"

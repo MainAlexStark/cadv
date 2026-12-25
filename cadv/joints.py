@@ -19,6 +19,7 @@ from build123d import Compound, GeomType, Location, Plane, Pos, Shape, Vector
 
 from .fasteners import (HEADS, LENGTHS, METRIC, Screw, nut_label, nut_shape, parse_size, washer_label,
                         washer_shape)
+from .occ import occ
 
 NEAR = 3.0        # мм: оси ближе — это «одно соединение со сдвигом», дальше — разные отверстия
 MAX_GAP = 50.0    # мм вдоль оси: дальше — уже другой винт на той же прямой
@@ -67,13 +68,21 @@ class Placed:
     def __post_init__(self):
         self.bb = self.shape.bounding_box()
         self._solids = list(self.shape.solids())
+        self._inside: list[Any] | None = None
 
     def has(self, p: Vector) -> bool:
         """Есть ли в точке материал детали."""
         lo, hi = self.bb.min, self.bb.max
         if not (lo.X <= p.X <= hi.X and lo.Y <= p.Y <= hi.Y and lo.Z <= p.Z <= hi.Z):
             return False
-        return any(s.is_inside(p) for s in self._solids)
+        if self._inside is None:  # один классификатор на тело: создавать его на каждую точку в разы дольше
+            self._inside = [occ("BRepClass3d").BRepClass3d_SolidClassifier(s.wrapped) for s in self._solids]
+        at, state = p.to_pnt(), occ("TopAbs").TopAbs_State
+        for c in self._inside:
+            c.Perform(at, 1e-6)
+            if c.State() in (state.TopAbs_IN, state.TopAbs_ON):
+                return True
+        return False
 
     def crossed(self, o: Vector, u: Vector, t0: float, t1: float) -> bool:
         """Проходит ли ось через материал детали на отрезке [t0, t1]."""
