@@ -130,8 +130,8 @@ plunge: 100, rpm: 12000, safe_z: 3, tool_angle: 60, depth: 0.25}`.
 
 | Чтение | Изменение проекта |
 |---|---|
-| `parts_list`, `part_history`, `part_source`, `part_diff` | `project_init`, `part_new`, `vendor_new`, `part_edit`, `part_write`, `assembly_edit`, `assembly_write` (пишут код и сразу собирают), `undo` |
-| `stale_check`, `where_used`, `bom`, `check`, `joints`, `assembly_source` | `release`, `release_all`, `measure`, `mark` |
+| `parts_list`, `part_history`, `part_source`, `part_diff` | `project_init`, `part_new`, `vendor_new`, `part_edit`, `part_write`, `assembly_edit`, `assembly_write` (пишут код и сразу собирают), `cad_accept`, `cad_reject`, `undo` |
+| `stale_check`, `where_used`, `bom`, `check`, `joints`, `assembly_source`, `cad_edits` | `release`, `release_all`, `measure`, `mark` |
 | `part_link`, `assembly_export` | `branch_create`, `branch_merge` (ветки-альтернативы выпусков) |
 | `team_status`, `branches_list`, `history` | `version_save`, `team_sync`, `branch_switch`, `version_restore` (работа с командой) |
 
@@ -150,6 +150,20 @@ plunge: 100, rpm: 12000, safe_z: 3, tool_angle: 60, depth: 0.25}`.
 `part_source` и `assembly_source` отдают `version`; её передают в `base` при записи файла целиком.
 Автор версии в git — человек, от чьего имени работает LLM. Пометка ставится строкой `Cadv-Agent: Claude` в сообщении
 коммита (другое имя — переменная `CADV_AGENT`) и видна в истории на сайте и в программе.
+
+### Правки в Fusion, SolidWorks, КОМПАС
+
+1. В программе cadv откройте деталь кнопкой «Открыть», поправьте и сохраните в STEP, не сдвигая от начала координат.
+2. В меню «▾» у детали выберите «Вернуть из CAD…» (или `cadv from-cad FRZ-Z-01 плита.step`, или отдайте файл Claude).
+3. Новая форма сразу действует в сборке, проверках и выпуске, в истории появляется версия от вашего имени.
+4. Попросите Claude: «перенеси правку из CAD в код». Он видит разницу (`cad_edits`) и правит `part.py`.
+
+Правленый STEP лежит в `parts/<номер>/edited.step`. Пока он есть, деталь помечена «правка из CAD», а параметры
+на неё не действуют. Файл удаляется сам, когда код даёт ту же форму: объём, площадь, инерция, габарит и отверстия
+совпали с точностью до сотых долей миллиметра. Номер, выгравированный при выпуске, правкой не считается.
+
+Размеры можно менять и без CAD: «▾» → «Размеры…» показывает числа, заданные в `part.py` именем (`T = 6  # толщина`).
+Размеры, с которыми деталь не строится, не сохраняются.
 
 ## Команды
 
@@ -180,6 +194,7 @@ plunge: 100, rpm: 12000, safe_z: 3, tool_angle: 60, depth: 0.25}`.
 | `cadv status` | что изменилось по геометрии, что устарело из-за интерфейсов, какие сборки требуют проверки |
 | `cadv diff FRZ-Z-01 r1 [r2] [--svg out.svg]` | объём, габариты, отверстия до/после, интерфейсы; картинка наложения |
 | `cadv check [сборка]` | все детали собираются; пересечения в крайних положениях ходов; крепёж; видимость маркировки |
+| `cadv from-cad [деталь] [файл.step]` | принять деталь, поправленную в CAD; без файла — что осталось перенести в код |
 | `cadv joints [сборка]` | соединения, винты, ошибки и готовые строки для неописанных соединений |
 | `cadv release FRZ-Z-01` | новая ревизия (если хэш изменился): маркировка, STEP/DXF/STL, manifest, коммит и тег; отправка на сервер |
 | `cadv bom [сборка] [--csv f]`, `cadv where FRZ-Z-01`, `cadv log FRZ-Z-01` | спецификация, где стоит деталь, история ревизий |

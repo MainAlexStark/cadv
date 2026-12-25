@@ -159,6 +159,8 @@ input[type=color].input { padding: 2px; width: 60px; }
 .chip.chg, .chip.warn { color: var(--warn); }
 .chip.del { color: var(--acc); }
 .chip.acc { color: var(--acc); }
+.params td { vertical-align: middle; }
+.params .input { width: 110px; }
 .chip.agent { flex: none; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; font-size: 11px; }
 .count { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 9px; font: 500 11.5px/18px var(--sans); color: var(--mut); background: var(--paper2); }
 .count:empty { display: none; }

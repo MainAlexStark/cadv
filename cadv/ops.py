@@ -318,6 +318,7 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
         "branch": project.branch(),
         "source_commit": gitutil.head(project.root) if gitutil.is_repo(project.root) else None,
         "alias_of": None,
+        **({"from_cad": True} if res.edited else {}),
         "created": _now(),
         "cadv": __version__,
         "files": {name: {"sha256": _sha(out / name), "what": what} for name, what in files.items()},
@@ -350,6 +351,8 @@ def release(project: Project, part_id: str, force: bool = False, commit: bool = 
                        f"cadv release {manifest['label']}")
         gitutil.tag(project.root, f"{part.id}/{rev}", f"{manifest['label']} {part.name}")
     msg = f"Выпущена {manifest['label']} (хэш {res.geom_hash})"
+    if res.edited:
+        msg += "\n  геометрия из правки в CAD, в part.py она ещё не перенесена"
     if export_assemblies:
         msg += refresh_assemblies(project, part.id)
     if commit and push:
@@ -591,7 +594,9 @@ def check(project: Project, assembly: str | None = None) -> list[CheckIssue]:
             if part.vendor:
                 continue
             try:
-                build_part(project, part, write=False)
+                if build_part(project, part, write=False).edited:
+                    issues.append(CheckIssue("warning", pid, "правка из CAD ещё не перенесена в код: "
+                                                             "параметры и размеры соседей на деталь не действуют"))
             except (BuildError, ProjectError) as e:
                 issues.append(CheckIssue("error", pid, str(e)))
         keys = list(project.assemblies())

@@ -172,6 +172,10 @@ route('/l/:id', async ({ id }, q, tok) => {
     } catch (e) { showError(e); }
   }
 
+  // деталь поправили из меню модели (размеры, STEP из CAD)
+  const onChanged = () => { if (isCurrent(tok)) refresh(false); else window.removeEventListener('cadv-changed', onChanged); };
+  window.addEventListener('cadv-changed', onChanged);
+
   async function act(promise, okMsg, opts = {}) {
     try {
       const r = await promise;
