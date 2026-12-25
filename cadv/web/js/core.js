@@ -225,6 +225,11 @@ export function avatar(user, size = 24, fallbackName) {
   return el;
 }
 // «Иван Петров» → «И. Петров»: в таблицах и журнале фамилия с инициалом, полное имя — во всплывающей подсказке
+/** Пометка версии, которую сделала LLM (метка Cadv-Agent в git). */
+export function agentChip(c) {
+  return c && c.agent ? h('span.chip.agent', { title: `Правку сделал ${c.agent} по просьбе автора` }, c.agent) : null;
+}
+
 export function shortName(name) {
   const p = (name || '').trim().split(/\s+/);
   return p.length >= 2 ? `${p[0][0]}. ${p.slice(1).join(' ')}` : (name || '');

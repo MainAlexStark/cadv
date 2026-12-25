@@ -145,8 +145,10 @@ def test_parse_size():
 def test_mcp_assembly_write_keeps_working_file(stack):
     tools = make_tools(stack.root)
     good = tools["assembly_source"]("asm")
-    bad = json.loads(tools["assembly_write"]("asm", "assembly = 1/0"))
+    src = json.loads(good)
+    base = src["version"]
+    bad = json.loads(tools["assembly_write"]("asm", "assembly = 1/0", base=base))
     assert not bad["written"] and "ZeroDivisionError" in bad["error"]
     assert tools["assembly_source"]("asm") == good
-    ok = json.loads(tools["assembly_write"]("asm", good + "\n# ок\n"))
+    ok = json.loads(tools["assembly_write"]("asm", src["code"] + "\n# ок\n", base=base))
     assert ok["written"] and ok["joints"][0]["joints"][0]["issues"] == []

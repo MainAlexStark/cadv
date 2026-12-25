@@ -369,6 +369,26 @@ def _summary_for(project: Project, part_id: str, rev: str) -> tuple[str, dict[st
     return str(r.rev), r.manifest["summary"], r.manifest.get("interfaces", {})
 
 
+def summary_change(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Коротко, что изменилось в геометрии: только отличия. None — сравнить не с чем."""
+    if not a or not b:
+        return None
+    out: dict[str, Any] = {}
+    if a["volume"] != b["volume"]:
+        out["volume"] = [a["volume"], b["volume"]]
+    if _bbox_size(a) != _bbox_size(b):
+        out["size"] = [_bbox_size(a), _bbox_size(b)]
+    short = lambda h: f"Ø{h['d']:g} в {h['center']}, глубина {h['depth']:g}"  # noqa: E731
+    ha, hb = {short(h) for h in a["holes"]}, {short(h) for h in b["holes"]}
+    if ha - hb:
+        out["holes_removed"] = sorted(ha - hb)
+    if hb - ha:
+        out["holes_added"] = sorted(hb - ha)
+    if not out and a != b:
+        out["other"] = "изменилась форма при том же объёме, габаритах и отверстиях"
+    return out or {"same": "геометрия не изменилась"}
+
+
 def _bbox_size(s: dict[str, Any]) -> list[float]:
     return [round(b - a, 2) for a, b in zip(s["bbox_min"], s["bbox_max"])]
 

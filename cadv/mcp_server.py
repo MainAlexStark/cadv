@@ -8,7 +8,10 @@
 
 from __future__ import annotations
 
+import functools
+import inspect
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +28,8 @@ def _clip(obj: Any) -> str:
 
 def make_tools(root: Path) -> dict[str, Any]:
     """Функции-инструменты без зависимости от SDK — их же вызывают тесты."""
-    from . import ops
-    from .project import Project
+    from . import edits, ops
+    from .project import Project, ProjectError
 
     def proj() -> Project:
         # Ищем project.yaml от папки запуска вверх: Claude Code запускает сервер в папке проекта,
@@ -74,37 +77,43 @@ def make_tools(root: Path) -> dict[str, Any]:
         return _clip(ops.joints(proj(), assembly))
 
     def assembly_source(assembly: str) -> str:
-        """Код сборки (assemblies/<имя>.py). Список сборок — в ответе на неизвестное имя."""
-        from .project import ProjectError
-        asms = proj().assemblies()
-        if assembly not in asms:
-            raise ProjectError(f"Нет сборки {assembly!r}; есть: {', '.join(asms) or '—'}")
-        return asms[assembly].read_text("utf-8")
+        """Код сборки и version — метка прочитанного для assembly_write(base=…)."""
+        path = _assembly_path(proj(), assembly)
+        text = path.read_text("utf-8")
+        return _clip({"assembly": assembly, "code": text, "version": edits.version_of(proj().root, text)})
 
-    def assembly_write(assembly: str, code: str) -> str:
-        """ИЗМЕНЯЕТ репозиторий: записывает assemblies/<имя>.py (переменная assembly = Assembly(...),
-        детали — add(), крепёж — bolt("M5", "ДЕТАЛЬ", "ДЕТАЛЬ С РЕЗЬБОЙ", count=4)) и проверяет крепёж.
-        Если код не выполняется, прежний файл остаётся на месте."""
-        import re
-
-        from .build import BuildError, load_assembly
-        from .project import ProjectError
-        pr = proj()
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", assembly):
+    def _assembly_path(pr: Project, key: str, new: bool = False) -> Path:
+        asms = pr.assemblies()
+        if key in asms:
+            return asms[key]
+        if not new:
+            raise ProjectError(f"Нет сборки {key!r}; есть: {', '.join(asms) or '—'}")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", key):
             raise ProjectError("Имя сборки — латиница, цифры и _: axis_z")
-        path = pr.root / "assemblies" / f"{assembly}.py"
-        old = path.read_text("utf-8") if path.exists() else None
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(code, "utf-8")
-        try:
-            load_assembly(pr, assembly)
-        except (BuildError, ProjectError) as e:
-            if old is None:
-                path.unlink()
-            else:
-                path.write_text(old, "utf-8")
-            return _clip({"assembly": assembly, "written": False, "error": str(e)})
-        return _clip({"assembly": assembly, "written": True, "joints": ops.joints(pr, assembly)})
+        return pr.root / "assemblies" / f"{key}.py"
+
+    def _assembly_save(key: str, make, why: str, base: str | None, whole: bool) -> str:
+        from .build import load_assembly
+        pr = proj()
+
+        def verify() -> dict[str, Any]:
+            load_assembly(pr, key)
+            return {}
+        res = edits.write_source(pr, _assembly_path(pr, key, new=whole), make, verify, why, base, whole)
+        if res["written"]:
+            res["joints"] = ops.joints(pr, key)
+        return _clip({"assembly": key, **res})
+
+    def assembly_write(assembly: str, code: str, why: str = "", base: str | None = None) -> str:
+        """ИЗМЕНЯЕТ репозиторий: новая сборка или полная замена assemblies/<имя>.py (assembly = Assembly(...),
+        детали — add(), крепёж — bolt("M5", "ДЕТАЛЬ", "ДЕТАЛЬ С РЕЗЬБОЙ", count=4)); проверяет крепёж и сохраняет
+        версию. Для небольшой правки берите assembly_edit. base — version из assembly_source."""
+        return _assembly_save(assembly, lambda _old: code, why, base, True)
+
+    def assembly_edit(assembly: str, changes: list[dict[str, str]], why: str = "") -> str:
+        """ИЗМЕНЯЕТ репозиторий: точечная правка сборки: changes=[{"old": "фрагмент", "new": "замена"}], old встречается
+        в файле один раз. why — зачем, словами человека: это описание версии."""
+        return _assembly_save(assembly, lambda old: edits.apply_edits(old, changes), why, None, False)
 
     def release(part: str, force: bool = False) -> str:
         """ИЗМЕНЯЕТ репозиторий: выпускает ревизию детали, если изменилась геометрия (коммит + тег)."""
@@ -142,25 +151,46 @@ def make_tools(root: Path) -> dict[str, Any]:
         return _clip({"part": part.id, "key": key, "path": str(part.path)})
 
     def part_source(part: str) -> str:
-        """Код детали (part.py) и её настройки (part.yaml): технология, материал, маркировка."""
-        p = proj().part(part)
-        yaml_path = p.path / ("interface.yaml" if p.vendor else "part.yaml")
-        return _clip({"part": p.id, "part.py": p.script.read_text("utf-8") if p.script.exists() else None,
-                      "yaml": yaml_path.read_text("utf-8")})
-
-    def part_write(part: str, code: str) -> str:
-        """ИЗМЕНЯЕТ репозиторий: записывает part.py детали (build123d; результат — переменная part,
-        размеры покупных — через iface("KEY.name")) и сразу собирает: хэш, объём или ошибка."""
-        from .build import BuildError, build_part
+        """Код детали (part.py), её настройки (part.yaml) и version — метка прочитанного для part_write(base=…)."""
         pr = proj()
         p = pr.part(part)
-        p.script.write_text(code, "utf-8")
+        yaml_path = p.path / ("interface.yaml" if p.vendor else "part.yaml")
+        code = p.script.read_text("utf-8") if p.script.exists() else None
+        return _clip({"part": p.id, "part.py": code, "yaml": yaml_path.read_text("utf-8"),
+                      "version": edits.version_of(pr.root, code) if code is not None else None})
+
+    def _part_save(ref: str, make, why: str, base: str | None, whole: bool) -> str:
+        from .build import BuildError, build_part
+        pr = proj()
+        p = pr.part(ref)
         try:
+            before = build_part(pr, p, write=False).summary if p.script.exists() else None
+        except (BuildError, ProjectError):
+            before = None
+
+        def verify() -> dict[str, Any]:
             res = build_part(pr, p, write=False)
-        except BuildError as e:
-            return _clip({"part": p.id, "written": True, "built": False, "error": str(e)})
-        return _clip({"part": p.id, "written": True, "built": True, "geom_hash": res.geom_hash,
-                      "summary": res.summary, "interfaces": res.reads})
+            return {"built": True, "geom_hash": res.geom_hash, "summary": res.summary, "interfaces": res.reads,
+                    "changed": ops.summary_change(before, res.summary)}
+        return _clip({"part": p.id, **edits.write_source(pr, p.script, make, verify, why, base, whole)})
+
+    def part_write(part: str, code: str, why: str = "", base: str | None = None) -> str:
+        """ИЗМЕНЯЕТ репозиторий: новый код детали целиком (build123d; результат — переменная part, размеры покупных —
+        через iface("KEY.name")); собирает и сохраняет версию. Для правки готовой детали берите part_edit.
+        base — version из part_source: если человек тем временем менял файл, правки сольются, а не затрутся.
+        Код, который не собирается, не записывается."""
+        return _part_save(part, lambda _old: code, why, base, True)
+
+    def part_edit(part: str, changes: list[dict[str, str]], why: str = "") -> str:
+        """ИЗМЕНЯЕТ репозиторий: точечная правка детали: changes=[{"old": "фрагмент кода", "new": "замена"}], old встречается
+        в файле один раз. Собирает, показывает, что изменилось в геометрии (changed), и сохраняет версию.
+        why — зачем, словами человека: это описание версии."""
+        return _part_save(part, lambda old: edits.apply_edits(old, changes), why, None, False)
+
+    def undo() -> str:
+        """ИЗМЕНЯЕТ репозиторий: отменить последнюю правку Claude новой версией. Повторный вызов отменяет предыдущую.
+        Правки человека не трогает; выпуски ревизий не отменяет."""
+        return _clip(edits.undo(proj()))
 
     def release_all(force: bool = False) -> str:
         """ИЗМЕНЯЕТ репозиторий: выпускает все изменённые детали (коммит + тег на каждую),
@@ -207,8 +237,10 @@ def make_tools(root: Path) -> dict[str, Any]:
         """ИЗМЕНЯЕТ репозиторий: сохранить все изменения версией с описанием и (push) отправить на сервер компании."""
         from .vcs import Repo
         r = Repo(proj().root)
-        sha = r.save(message)
-        res = {"sha": sha}
+        dirty = bool(r.status()["files"])  # правки через инструменты уже сохранены версиями
+        res = {"sha": r.save(message) if dirty else r.resolve("HEAD")}
+        if not dirty:
+            res["note"] = "несохранённых правок нет"
         if push and r.remote_url():
             res.update(r.sync())
         return _clip(res)
@@ -234,7 +266,7 @@ def make_tools(root: Path) -> dict[str, Any]:
         """Последние версии всех веток: кто, когда, что, родители (дерево истории)."""
         from .vcs import Repo
         g = Repo(proj().root).graph(limit=limit)
-        return _clip([{k: c[k] for k in ("sha", "parents", "author", "ts", "subject", "refs")} for c in g["commits"]])
+        return _clip([{k: c[k] for k in ("sha", "parents", "author", "ts", "subject", "refs", "agent") if k in c} for c in g["commits"]])
 
     def version_restore(sha: str) -> str:
         """ИЗМЕНЯЕТ репозиторий: откатить проект к версии sha — новой версией, история не теряется."""
@@ -252,11 +284,34 @@ def make_tools(root: Path) -> dict[str, Any]:
         """ИЗМЕНЯЕТ репозиторий: сливает ветку-альтернативу в main с перенумерацией ревизий и проверкой."""
         return _clip(ops.merge(proj(), name))
 
-    return {f.__name__: f for f in (
+    tools = {f.__name__: f for f in (
         parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check, joints,
-        project_init, part_new, vendor_new, part_write, assembly_source, assembly_write, release, release_all, measure, mark,
+        project_init, part_new, vendor_new, part_write, part_edit,
+        assembly_source, assembly_write, assembly_edit, undo, release, release_all, measure, mark,
         branch_create, branch_merge, assembly_export, team_status, version_save, team_sync, branches_list,
         branch_switch, history, version_restore, part_link)}
+
+    # Остальные изменяющие инструменты тоже оставляют версию с меткой LLM. {0} — первый аргумент.
+    messages = {"project_init": "Проект {0} создан", "part_new": "Новая деталь: {name}", "vendor_new": "Покупная {0}",
+                "measure": "Размер {0} = {value}", "mark": "Экземпляры {0}.{rev}", "release": None, "release_all": None,
+                "branch_create": None, "version_restore": None}
+
+    def versioned(fn, message: str | None):
+        sig = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        def run(*args, **kw):
+            named = sig.bind(*args, **kw).arguments
+            text = message.format(*named.values(), **named) if message else None
+            try:
+                where = proj().root
+            except ProjectError:  # проекта ещё нет: project_init
+                where = Path(root)
+            with edits.by_agent(where, text):
+                return fn(*args, **kw)
+        return run
+
+    return {name: versioned(f, messages[name]) if name in messages else f for name, f in tools.items()}
 
 
 def serve(root: Path) -> None:

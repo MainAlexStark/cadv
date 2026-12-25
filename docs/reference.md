@@ -130,13 +130,26 @@ plunge: 100, rpm: 12000, safe_z: 3, tool_angle: 60, depth: 0.25}`.
 
 | Чтение | Изменение проекта |
 |---|---|
-| `parts_list`, `part_history`, `part_source`, `part_diff` | `project_init`, `part_new`, `vendor_new`, `part_write` (пишет скрипт и сразу собирает), `assembly_write` |
+| `parts_list`, `part_history`, `part_source`, `part_diff` | `project_init`, `part_new`, `vendor_new`, `part_edit`, `part_write`, `assembly_edit`, `assembly_write` (пишут код и сразу собирают), `undo` |
 | `stale_check`, `where_used`, `bom`, `check`, `joints`, `assembly_source` | `release`, `release_all`, `measure`, `mark` |
 | `part_link`, `assembly_export` | `branch_create`, `branch_merge` (ветки-альтернативы выпусков) |
 | `team_status`, `branches_list`, `history` | `version_save`, `team_sync`, `branch_switch`, `version_restore` (работа с командой) |
 
 Сервер ищет `project.yaml` от папки запуска вверх. Изменяющие инструменты помечены в описании «ИЗМЕНЯЕТ»,
-каждый выпуск — коммит и тег в git проекта, так что любой шаг откатывается.
+каждая правка — версия в git проекта, каждый выпуск — ещё и тег, так что любой шаг откатывается.
+
+### Правки человека и LLM в одной истории
+
+| Что происходит | Что делает cadv |
+|---|---|
+| LLM правит деталь или сборку | собирает; удачная правка становится версией с описанием `why`, нерабочая не записывается |
+| Человек поправил файлы сам | перед следующей правкой LLM они сохраняются отдельной версией «Правки в файлах: …» |
+| Оба меняли один файл | правки сливаются; если задеты одни и те же строки, файл человека остаётся, а LLM получает оба варианта |
+| Правка LLM не понравилась | `undo` отменяет её новой версией, более поздние правки человека остаются |
+
+`part_source` и `assembly_source` отдают `version`; её передают в `base` при записи файла целиком.
+Автор версии в git — человек, от чьего имени работает LLM. Пометка ставится строкой `Cadv-Agent: Claude` в сообщении
+коммита (другое имя — переменная `CADV_AGENT`) и видна в истории на сайте и в программе.
 
 ## Команды
 

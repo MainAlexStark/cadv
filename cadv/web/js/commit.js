@@ -1,5 +1,5 @@
 // Общие блоки: подробности версии, список моделей с открытием в CAD, файлы и различия.
-import { h, icon, api, avatar, userName, userShort, ago, fullDate, short, clear, toast, showError, modal, menu, copy, busy, spinner, markdown, nplural, state, bytes } from './core.js';
+import { h, icon, agentChip, api, avatar, userName, userShort, ago, fullDate, short, clear, toast, showError, modal, menu, copy, busy, spinner, markdown, nplural, state, bytes } from './core.js';
 import { viewer3d } from './viewer.js';
 
 const KIND_ICON = { assembly: 'layers', part: 'cube', vendor: 'box', script: 'terminal', file: 'file' };
@@ -278,7 +278,7 @@ export function commitPanel(ctx, sha, opts = {}) {
       h('div.commit-head',
         h('h2.commit-title', c.subject),
         lines ? h('pre.commit-body', lines) : null,
-        h('div.commit-meta', userName(c.user, c.author), h('span.muted', ' · ', h('time', { title: fullDate(c.ts) }, ago(c.ts))),
+        h('div.commit-meta', userName(c.user, c.author), agentChip(c), h('span.muted', ' · ', h('time', { title: fullDate(c.ts) }, ago(c.ts))),
           h('span.sha-chip', { title: 'Номер версии — нажмите, чтобы скопировать', onclick: () => copy(c.sha, 'Номер версии скопирован') }, icon('commit', 13), short(c.sha))),
         c.parents.length > 1 ? h('div.muted.small', icon('merge', 13), ' Слияние версий ', c.parents.map((p) => h('code', short(p))).reduce((a2, x2, i) => (i ? [...a2, ' и ', x2] : [x2]), [])) : null,
         branchesEl,

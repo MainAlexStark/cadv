@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -23,6 +24,26 @@ SEP = "\x1f"
 REC = "\x1e"
 AUTOSAVE = "cadv-autosave:"
 BRANCH_RE = re.compile(r"^(?!/|.*([/.]\.|//|@\{|\\))[^\x00-\x20~^:?*\[\x7f]+(?<![/.])$")
+
+
+# Метка в сообщении версии: правку сделала LLM. Автором git остаётся человек, от чьего имени она работает.
+AGENT_KEY = "Cadv-Agent"
+UNDO_KEY = "Cadv-Undo"
+AGENT_FMT = f"%(trailers:key={AGENT_KEY},valueonly,separator=%x2C)"
+AGENT: ContextVar[str | None] = ContextVar("cadv_agent", default=None)
+
+
+def agent_name() -> str:
+    return os.environ.get("CADV_AGENT", "").strip() or "Claude"
+
+
+def signed(message: str) -> str:
+    """Сообщение версии с меткой LLM, если сейчас действует она (edits.by_agent)."""
+    agent = AGENT.get()
+    if not agent:
+        return message
+    sep = "\n" if re.search(rf"\n\n{UNDO_KEY}: \S+$", message) else "\n\n"
+    return f"{message}{sep}{AGENT_KEY}: {agent}"
 
 
 class VcsError(RuntimeError):
@@ -148,7 +169,7 @@ class Repo:
         all_refs = self.refs()
         if not all_refs:
             return {"commits": [], "has_more": False, "head": self.head_branch()}
-        fmt = SEP.join(["%H", "%P", "%an", "%ae", "%at", "%s", "%cn", "%ct"]) + REC
+        fmt = SEP.join(["%H", "%P", "%an", "%ae", "%at", "%s", "%cn", "%ct", AGENT_FMT]) + REC
         args = ["log", f"--format={fmt}", "--topo-order", "--date-order", f"--max-count={limit + 1}", f"--skip={skip}"]
         args += refs if refs else (["--branches", "--remotes", "--tags"] + (["HEAD"] if not self.bare and self.resolve("HEAD") else []))
         out = self.git(*args, "--")
@@ -164,11 +185,13 @@ class Repo:
             if not rec:
                 continue
             f = rec.split(SEP)
-            if len(f) < 8:
+            if len(f) < 9:
                 continue
             c = {"sha": f[0], "parents": f[1].split() if f[1] else [], "author": f[2], "email": f[3],
                  "ts": int(f[4]), "subject": f[5], "committer": f[6], "cts": int(f[7]),
                  "refs": by_sha.get(f[0], [])}
+            if f[8]:
+                c["agent"] = f[8]
             if head_sha and f[0] == head_sha:
                 c["head"] = True
             commits.append(c)
@@ -232,14 +255,16 @@ class Repo:
             return 0, 0
 
     def commit(self, sha: str) -> dict[str, Any]:
-        fmt = SEP.join(["%H", "%P", "%an", "%ae", "%at", "%cn", "%ce", "%ct", "%s", "%b"])
+        fmt = SEP.join(["%H", "%P", "%an", "%ae", "%at", "%cn", "%ce", "%ct", "%s", "%b", AGENT_FMT])
         out = self.git("show", "-s", f"--format={fmt}", sha)
         f = out.split(SEP)
-        if len(f) < 10:
+        if len(f) < 11:
             raise VcsError(f"Нет версии {sha}")
         info = {"sha": f[0], "parents": f[1].split() if f[1] else [], "author": f[2], "email": f[3],
                 "ts": int(f[4]), "committer": f[5], "committer_email": f[6], "cts": int(f[7]),
-                "subject": f[8], "body": f[9].strip()}
+                "subject": f[8], "body": re.sub(rf"^({AGENT_KEY}|{UNDO_KEY}): .*$", "", f[9], flags=re.M).strip()}
+        if f[10].strip():
+            info["agent"] = f[10].strip()
         info["files"] = self.changed_files(info["parents"][0] if info["parents"] else None, sha)
         info["branches"] = self.branches_containing(sha)
         return info
@@ -318,7 +343,7 @@ class Repo:
         return {"sha": f[0], "author": f[1], "email": f[2], "ts": int(f[3]), "subject": f[4]}
 
     def log(self, ref: str, path: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
-        fmt = SEP.join(["%H", "%P", "%an", "%ae", "%at", "%s"]) + REC
+        fmt = SEP.join(["%H", "%P", "%an", "%ae", "%at", "%s", AGENT_FMT]) + REC
         args = ["log", f"--format={fmt}", f"--max-count={limit}", ref]
         if path:
             args += ["--follow", "--", path]
@@ -329,7 +354,7 @@ class Repo:
                 continue
             f = rec.split(SEP)
             res.append({"sha": f[0], "parents": f[1].split(), "author": f[2], "email": f[3],
-                        "ts": int(f[4]), "subject": f[5]})
+                        "ts": int(f[4]), "subject": f[5], **({"agent": f[6]} if f[6] else {})})
         return res
 
     def commits_between(self, base: str, head: str, limit: int = 250) -> list[dict[str, Any]]:
@@ -442,7 +467,11 @@ class Repo:
         if author:
             env = {"GIT_AUTHOR_NAME": author[0], "GIT_AUTHOR_EMAIL": author[1],
                    "GIT_COMMITTER_NAME": author[0], "GIT_COMMITTER_EMAIL": author[1]}
-        self.git("commit", "-q", "--no-verify", "-m", message, env=env)
+        elif not os.environ.get("GIT_AUTHOR_EMAIL") and not self.git("config", "user.email", check=False):
+            # git ещё не настроен: версия важнее подписи
+            env = {f"GIT_{who}_{k}": v for who in ("AUTHOR", "COMMITTER")
+                   for k, v in (("NAME", "cadv"), ("EMAIL", "cadv@localhost"))}
+        self.git("commit", "-q", "--no-verify", "-m", signed(message), env=env)
         return self.git("rev-parse", "HEAD")
 
     def discard(self, paths: list[str]) -> None:

@@ -1,6 +1,6 @@
 // Интерактивное дерево истории: ветки дорожками, слияния дугами, выбор версии, подсветка ветки,
 // поиск, сравнение двух версий, меню действий по правой кнопке.
-import { h, icon, avatar, shortName, ago, fullDate, short, clear, contextAt, debounce, state } from './core.js';
+import { h, icon, agentChip, avatar, shortName, ago, fullDate, short, clear, contextAt, debounce, state } from './core.js';
 
 const ROW = 26;   // = высота строки .g-row в app.css
 const LANE = 14;
@@ -143,7 +143,7 @@ export function historyGraph(opts) {
         h('div.g-msg', pills, c.parents.length > 1 ? h('span.merge-ic', { title: 'Слияние веток' }, icon('merge', 13)) : null,
           h('span.g-subject', c.subject),
           build === 'done' ? h('span.build-dot.ok', { title: '3D и STEP готовы' }) : build === 'building' || build === 'queued' ? h('span.build-dot.busy', { title: 'Выгружаются модели' }) : null),
-        h('div.g-author', { title: c.user ? c.user.name : c.author }, h('span', shortName(c.user ? c.user.name : c.author))),
+        h('div.g-author', { title: c.user ? c.user.name : c.author }, h('span', shortName(c.user ? c.user.name : c.author)), agentChip(c)),
         h('div.g-date', { title: fullDate(c.ts) }, ago(c.ts).replace(' назад', '')),
         h('div.g-sha', short(c.sha)));
     }
