@@ -16,6 +16,15 @@ from pathlib import Path
 from typing import Any
 
 MAX_CHARS = 20000
+INSTRUCTIONS = """cadv ведёт CAD-проект на build123d: детали, сборки, крепёж, версии.
+Порядок работы:
+1. Незнакомая сборка: assembly_overview (что с чем соединено), затем view. Координаты в коде — не замена картинке.
+2. Размеры не считайте в уме: dims (деталь) и gap (зазор в сборке).
+3. Правьте небольшими шагами: part_edit, assembly_edit. Винты не ставьте по одному: assembly.bolt(...).
+4. После правки посмотрите поля changed и findings, затем view с нужной стороны или в разрезе.
+5. Прежде чем сказать «готово»: review детали и сборки. Исправьте найденное и честно ответьте на ask_yourself;
+   что проверить не можете, скажите человеку.
+Правки человека не затирайте: cad_edits и ответы с conflict решает он."""
 
 
 def _clip(obj: Any) -> str:
@@ -29,6 +38,7 @@ def _clip(obj: Any) -> str:
 def make_tools(root: Path) -> dict[str, Any]:
     """Функции-инструменты без зависимости от SDK — их же вызывают тесты."""
     from . import edits, handedit, ops
+    from . import review as review_mod
     from .project import Project, ProjectError
 
     def proj() -> Project:
@@ -173,7 +183,8 @@ def make_tools(root: Path) -> dict[str, Any]:
         def verify() -> dict[str, Any]:
             res = build_part(pr, p, write=False, source="code")
             out = {"built": True, "geom_hash": res.geom_hash, "summary": res.summary, "interfaces": res.reads,
-                   "changed": ops.summary_change(before, res.summary)}
+                   "changed": ops.summary_change(before, res.summary),
+                   "findings": review_mod.part_findings(pr, p, res.shape)}
             if not p.vendor and handedit.step_path(p).exists():
                 edited = build_part(pr, p, write=False)
                 if handedit.same(res.summary, edited.summary):
@@ -226,6 +237,37 @@ def make_tools(root: Path) -> dict[str, Any]:
             raise ProjectError(f"{p.id}: правок из CAD нет")
         handedit.drop(p)
         return _clip({"part": p.id, "dropped": True})
+
+    def view(target: str, views: list[str] | None = None, highlight: list[str] | None = None,
+             only: list[str] | None = None, hide: list[str] | None = None, section: str | None = None,
+             center: list[float] | None = None, radius: float | None = None) -> Any:
+        """Картинка детали (SLD-D-01, SLD-D-01@r2) или сборки: по умолчанию iso, front, top, right на одном листе.
+        views: iso, iso_back, iso_below, front, back, left, right, top, bottom. highlight — выделить детали оранжевым,
+        only / hide — показать только их или скрыть (номер, имя покупной или экземпляра; «Крепёж» отдельно: Винт, Гайка).
+        section="x=12.5" — разрез плоскостью. center=[x, y, z] и radius — приблизить место, мм."""
+        from .render import picture
+        return picture(proj(), target, views, highlight, only, hide, section, center, radius)
+
+    def dims(part: str) -> str:
+        """Размеры детали по геометрии, мм: габарит, координаты плоских граней по осям (толщины, уступы),
+        отверстия с диаметрами, глубиной, центрами и межосевыми расстояниями."""
+        return _clip(review_mod.dims(proj(), part))
+
+    def gap(assembly: str, a: str, b: str) -> str:
+        """Зазор между двумя деталями сборки в крайних положениях ходов и точки, где он наименьший, мм;
+        если детали пересекаются — объём пересечения. a и b — номер, имя покупной или экземпляра."""
+        return _clip(review_mod.gap(proj(), assembly, a, b))
+
+    def assembly_overview(assembly: str) -> str:
+        """Сборка коротко: детали (где стоят, какого размера, чего касаются), соединения и группы, не связанные
+        между собой. Начинайте с этого, прежде чем читать или менять код сборки."""
+        return _clip(review_mod.overview(proj(), assembly))
+
+    def review(target: str) -> str:
+        """Чек-лист конструктора для детали или сборки перед тем, как сказать «готово». findings — что нашла программа:
+        тонкие стенки, острые внутренние углы, пересечения, крепёж, доступ ключа, висящие детали.
+        ask_yourself — вопросы, на которые программа ответить не может: ответьте на каждый."""
+        return _clip(review_mod.review(proj(), target))
 
     def undo() -> str:
         """ИЗМЕНЯЕТ репозиторий: отменить последнюю правку Claude новой версией. Повторный вызов отменяет предыдущую.
@@ -327,7 +369,8 @@ def make_tools(root: Path) -> dict[str, Any]:
     tools = {f.__name__: f for f in (
         parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check, joints,
         project_init, part_new, vendor_new, part_write, part_edit,
-        assembly_source, assembly_write, assembly_edit, cad_accept, cad_edits, cad_reject, undo, release, release_all, measure, mark,
+        assembly_source, assembly_write, assembly_edit, cad_accept, cad_edits, cad_reject, undo,
+        view, dims, gap, assembly_overview, review, release, release_all, measure, mark,
         branch_create, branch_merge, assembly_export, team_status, version_save, team_sync, branches_list,
         branch_switch, history, version_restore, part_link)}
 
@@ -355,15 +398,45 @@ def make_tools(root: Path) -> dict[str, Any]:
     return {name: versioned(f, messages[name]) if name in messages else f for name, f in tools.items()}
 
 
+def _with_reason(fn, tool_error: type[Exception]):
+    """Причина отказа должна дойти до LLM: mcp 2 текст обычных исключений скрывает («Error executing tool»)."""
+    @functools.wraps(fn)
+    def run(*args, **kw):
+        try:
+            return fn(*args, **kw)
+        except Exception as e:  # noqa: BLE001
+            raise tool_error(str(e) or type(e).__name__) from e
+    return run
+
+
+def _with_image(fn):
+    """Картинка в ответе MCP: изображение и подпись к нему."""
+    from mcp.types import ImageContent, TextContent
+
+    @functools.wraps(fn)
+    def run(*args, **kw):
+        import base64
+        pic = fn(*args, **kw)
+        return [ImageContent(type="image", data=base64.b64encode(pic.png).decode(), mimeType="image/png"),
+                TextContent(type="text", text=pic.text)]
+    run.__annotations__ = {k: v for k, v in fn.__annotations__.items() if k != "return"}
+    run.__signature__ = inspect.signature(fn).replace(return_annotation=inspect.Signature.empty)
+    return run
+
+
 def serve(root: Path) -> None:
     try:
         from mcp.server.mcpserver import MCPServer as Server  # mcp >= 2
+        from mcp.server.mcpserver.exceptions import ToolError
     except ImportError:
         try:
             from mcp.server.fastmcp import FastMCP as Server  # mcp 1.x
+            from mcp.server.fastmcp.exceptions import ToolError
         except ImportError as e:
             raise SystemExit("Нужен пакет mcp: pip install 'cadv[mcp]'") from e
-    server = Server("cadv")
-    for fn in make_tools(Path(root)).values():
-        server.tool()(fn)
+    server = Server("cadv", instructions=INSTRUCTIONS)
+    tools = make_tools(Path(root))
+    tools["view"] = _with_image(tools["view"])
+    for fn in tools.values():
+        server.tool()(_with_reason(fn, ToolError))
     server.run()
