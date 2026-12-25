@@ -51,9 +51,9 @@ class Picture:
 
 
 def _mesh(shape, tol: float) -> tuple[np.ndarray, np.ndarray]:
-    from OCP.BRep import BRep_Tool
-    from OCP.TopAbs import TopAbs_Orientation
-    from OCP.TopLoc import TopLoc_Location
+    from .occ import occ
+    BRep_Tool, TopLoc_Location = occ("BRep").BRep_Tool, occ("TopLoc").TopLoc_Location
+    reverse = occ("TopAbs").TopAbs_Orientation.TopAbs_REVERSED
     shape.mesh(tol, 0.3)
     tris, ids = [], []
     for n, f in enumerate(shape.faces()):
@@ -64,8 +64,8 @@ def _mesh(shape, tol: float) -> tuple[np.ndarray, np.ndarray]:
         tr = loc.Transformation()
         pts = np.array([(p.X(), p.Y(), p.Z()) for p in
                         (poly.Node(i).Transformed(tr) for i in range(1, poly.NbNodes() + 1))])
-        idx = np.array([(t.Value(1), t.Value(2), t.Value(3)) for t in poly.Triangles()]) - 1
-        if f.wrapped.Orientation() == TopAbs_Orientation.TopAbs_REVERSED:
+        idx = np.array([(t.Value(1), t.Value(2), t.Value(3)) for t in (poly.Triangle(k) for k in range(1, poly.NbTriangles() + 1))]) - 1
+        if f.wrapped.Orientation() == reverse:
             idx = idx[:, [0, 2, 1]]
         tris.append(pts[idx])
         ids.append(np.full(len(idx), n))

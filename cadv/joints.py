@@ -15,11 +15,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-from OCP.TopAbs import TopAbs_State
 from build123d import Compound, GeomType, Location, Plane, Pos, Shape, Vector
 
 from .fasteners import (HEADS, LENGTHS, METRIC, Screw, nut_label, nut_shape, parse_size, washer_label,
                         washer_shape)
+from .occ import occ
 
 NEAR = 3.0        # мм: оси ближе — это «одно соединение со сдвигом», дальше — разные отверстия
 MAX_GAP = 50.0    # мм вдоль оси: дальше — уже другой винт на той же прямой
@@ -76,12 +76,11 @@ class Placed:
         if not (lo.X <= p.X <= hi.X and lo.Y <= p.Y <= hi.Y and lo.Z <= p.Z <= hi.Z):
             return False
         if self._inside is None:  # один классификатор на тело: создавать его на каждую точку в разы дольше
-            from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-            self._inside = [BRepClass3d_SolidClassifier(s.wrapped) for s in self._solids]
-        at = p.to_pnt()
+            self._inside = [occ("BRepClass3d").BRepClass3d_SolidClassifier(s.wrapped) for s in self._solids]
+        at, state = p.to_pnt(), occ("TopAbs").TopAbs_State
         for c in self._inside:
             c.Perform(at, 1e-6)
-            if c.State() in (TopAbs_State.TopAbs_IN, TopAbs_State.TopAbs_ON):
+            if c.State() in (state.TopAbs_IN, state.TopAbs_ON):
                 return True
         return False
 

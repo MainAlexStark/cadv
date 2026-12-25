@@ -129,3 +129,10 @@ def test_mcp_server_gives_picture_and_reason(proj):
     pic, err = asyncio.run(talk())
     assert [c.type for c in pic.content] == ["image", "text"]
     assert "НЕТ" in err.content[0].text
+
+
+def test_iges_roundtrip(tmp_path):
+    """Прямые обращения к ядру работают и с OCP, и с nanocct."""
+    from cadv.models import _import_file, _write
+    path = _write(Box(10, 20, 30) - Cylinder(2, 30), tmp_path, "iges")
+    assert np.allclose(tuple(_import_file(path).bounding_box().size), (10, 20, 30), atol=0.05)
