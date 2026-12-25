@@ -1,5 +1,5 @@
 // Общие блоки: подробности версии, список моделей с открытием в CAD, файлы и различия.
-import { h, icon, agentChip, api, avatar, userName, userShort, ago, fullDate, short, clear, toast, showError, modal, menu, copy, busy, spinner, markdown, nplural, state, bytes } from './core.js';
+import { h, icon, agentChip, api, avatar, userName, userShort, ago, fullDate, short, clear, toast, showError, modal, confirmDialog, menu, copy, busy, spinner, markdown, nplural, state, bytes } from './core.js';
 import { viewer3d } from './viewer.js';
 
 const KIND_ICON = { assembly: 'layers', part: 'cube', vendor: 'box', script: 'terminal', file: 'file' };
@@ -73,6 +73,12 @@ function appMenu(ctx, sha, m, anchor) {
     if (slicers.length) items.push({ header: 'На печать' });
     for (const a of slicers) items.push({ label: a.name, icon: 'external', onclick: () => openInCad(ctx, sha, m, a.id, null, 'stl') });
     items.push({ label: 'Программой по умолчанию', icon: 'external', onclick: () => openInCad(ctx, sha, m, 'default', null, m.native ? 'original' : 'step') });
+    if (m.kind === 'part') {
+      items.push('sep', { header: 'Изменить деталь (рабочая папка)' });
+      if (!m.cad_edit) items.push({ label: 'Размеры…', icon: 'edit', hint: 'параметры из кода, без Python', onclick: () => paramsDialog(ctx, m) });
+      items.push({ label: 'Вернуть из CAD…', icon: 'upload', hint: 'STEP, который вы поправили', onclick: () => cadEditDialog(ctx, m) });
+      if (m.cad_edit) items.push({ label: 'Отказаться от правки из CAD', icon: 'undo', onclick: () => rejectCadEdit(ctx, m) });
+    }
     items.push('sep', { header: 'Файл' });
     if (!m.native) items.push({ label: 'Скачать STEP', icon: 'download', onclick: () => { location.href = modelUrl(ctx, sha, m.id, 'step') + '&download=1'; } });
     for (const f of m.native ? ['original'] : ['step', 'stl', 'iges']) items.push({ label: `Сохранить ${FMT_LABEL[f]} и показать в папке`, icon: 'download', onclick: () => saveAndReveal(ctx, sha, m, f) });
@@ -83,6 +89,73 @@ function appMenu(ctx, sha, m, anchor) {
     items.push('sep', { label: 'Открыть в программе cadv на компьютере', icon: 'monitor', hint: 'сразу в Fusion / SolidWorks…', onclick: () => openViaClient(ctx, sha, m) });
   }
   menu(anchor, items, { alignRight: true });
+}
+
+const partUrl = (ctx, m) => `${ctx.base}/parts/${encodeURIComponent(m.id)}`;
+const changed = () => window.dispatchEvent(new Event('cadv-changed'));
+
+/** Размеры детали: числа из part.py. Сохранение проверяет сборку и делает версию. */
+async function paramsDialog(ctx, m) {
+  let r;
+  try { r = await api(`${partUrl(ctx, m)}/params`); } catch (e) { showError(e); return; }
+  if (r.cad_edit) { toast('Деталь поправлена в CAD: размеры заработают, когда правка перейдёт в код', 'info', 6000); return; }
+  if (!r.params.length) { toast('В коде этой детали нет именованных размеров'); return; }
+  const inputs = new Map();
+  const rows = r.params.map((p) => {
+    const inp = h('input.input.sm.mono', { value: String(p.value), inputMode: 'decimal', 'aria-label': p.name });
+    inputs.set(p.name, [inp, String(p.value)]);
+    return h('tr', h('td.mono', p.name), h('td', inp), h('td.muted', p.note));
+  });
+  const err = h('div.form-error');
+  const btn = h('button.btn.primary', {
+    onclick: async () => {
+      err.textContent = '';
+      const values = {};
+      for (const [k, [inp, was]] of inputs) if (inp.value.trim() !== was) values[k] = inp.value;
+      try {
+        await busy(btn, api(`${partUrl(ctx, m)}/params`, { body: { values } }));
+        md.close(); toast('Размеры изменены, версия сохранена', 'ok'); changed();
+      } catch (e) { err.textContent = e.message; }
+    },
+  }, 'Проверить и сохранить');
+  const md = modal(`Размеры: ${m.number} ${m.name}`, h('div.form', h('table.tbl.params', h('thead', h('tr', h('th', 'Имя'), h('th', 'Значение'), h('th', 'Пояснение'))), h('tbody', rows)), err), [btn]);
+}
+
+/** Деталь, поправленная в Fusion, SolidWorks или КОМПАС, возвращается файлом STEP. */
+function cadEditDialog(ctx, m) {
+  const file = h('input.input', { type: 'file', accept: '.step,.stp,.STEP,.STP' });
+  const err = h('div.form-error');
+  const btn = h('button.btn.primary', {
+    onclick: async () => {
+      err.textContent = '';
+      const f = file.files[0];
+      if (!f) { err.textContent = 'Выберите файл'; return; }
+      try {
+        const r = await busy(btn, (async () => {
+          const resp = await fetch(`${partUrl(ctx, m)}/cad-edit?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'X-Cadv': '1' }, body: f });
+          const data = await resp.json();
+          if (!resp.ok) throw new Error(data.error || `Ошибка ${resp.status}`);
+          return data;
+        })());
+        md.close();
+        if (!r.changed) { toast('Форма та же, что в проекте'); return; }
+        toast(`Правка принята${r.what ? `: ${r.what}` : ''}. Если менялось что-то лишнее, файл был от старой версии`, 'ok', 8000); changed();
+      } catch (e) { err.textContent = e.message; }
+    },
+  }, 'Принять правку');
+  const md = modal(`Вернуть из CAD: ${m.number} ${m.name}`, h('div.form',
+    h('p', 'Сохраните поправленную деталь в STEP и выберите файл. Не сдвигайте её от начала координат: по нему она стоит в сборке.'),
+    file,
+    h('p.muted.small', 'Новая форма сразу появится в сборке. Чтобы параметры снова заработали, попросите Claude: «перенеси правку из CAD в код».'), err), [btn]);
+}
+
+async function rejectCadEdit(ctx, m) {
+  if (!await confirmDialog('Отказаться от правки из CAD?', `${m.number} снова станет такой, как в коде. Правка останется в истории.`, 'Отказаться', true)) return;
+  try { await api(`${partUrl(ctx, m)}/cad-edit/reject`, { body: {} }); toast('Деталь снова как в коде'); changed(); } catch (e) { showError(e); }
+}
+
+export function cadEditChip(m) {
+  return m && m.cad_edit ? h('span.chip.warn', { title: 'Деталь поправлена в CAD, в код правка ещё не перенесена' }, 'правка из CAD') : null;
 }
 
 async function saveAndReveal(ctx, sha, m, fmt) {
@@ -190,7 +263,7 @@ export function modelsBlock(ctx, sha, opts = {}) {
           h('td.pos', pos),
           h('td.pn', m.number || ''),
           h('td.nm', { onclick: canView ? () => view3d(ctx, real, m, opts.prevSha) : null, class: canView ? 'clickable' : '', title: canView ? 'посмотреть в 3D' : '' },
-            m.name, m.native ? h('span.muted', ` (${m.app || m.ext})`) : null, groups.size === 1 && g === 'Модели' && m.kind !== 'file' ? h('span.muted', `, ${KIND_LABEL[m.kind]}`) : null, mark),
+            m.name, m.native ? h('span.muted', ` (${m.app || m.ext})`) : null, groups.size === 1 && g === 'Модели' && m.kind !== 'file' ? h('span.muted', `, ${KIND_LABEL[m.kind]}`) : null, mark, cadEditChip(m)),
           h('td.dim', bbox(m) ? bbox(m).replace(' мм', '') : '—'),
           hasMat ? h('td.mat', m.material || '—') : null,
           hasSrc ? h('td.src', { title: m.source || '' }, m.source && m.kind !== 'part' && m.kind !== 'vendor' ? m.source : '') : null,

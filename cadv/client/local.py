@@ -356,6 +356,24 @@ def _yaml(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _handedit(cmd: str, root: Path, *args: str) -> dict[str, Any]:
+    """Геометрия — в отдельном процессе (cadv.handedit): зависший или упавший скрипт не уронит программу."""
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "MPLBACKEND": "Agg", "PYTHONIOENCODING": "utf-8"}
+    try:
+        r = subprocess.run([sys.executable, "-m", "cadv.handedit", cmd, str(root), *args],
+                           capture_output=True, env=env, timeout=600)
+    except subprocess.TimeoutExpired:
+        raise ApiError("Деталь строится дольше 10 минут, остановлено") from None
+    lines = r.stdout.decode("utf-8", "replace").strip().splitlines()
+    try:
+        res = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        raise ApiError(r.stderr.decode("utf-8", "replace").strip()[-600:] or "Деталь не строится") from None
+    if res.get("error"):
+        raise ApiError(res["error"])
+    return res
+
+
 def _safe_name(s: str) -> str:
     return re.sub(r'[\\/:*?"<>|]+', "_", s).strip() or "model"
 
@@ -920,7 +938,11 @@ def create_app(cfg: Config | None = None) -> Starlette:
             out = export_dir() / _safe_name(info["name"])
             out.mkdir(parents=True, exist_ok=True)
             target = out / f"{base} ({_safe_name(label)}){path.suffix}"
-            shutil.copy2(path, target)
+            if ref == WORK and m.get("kind") == "part" and path.suffix == ".step":
+                # деталь откроют, чтобы править: без выгравированного номера, он ставится при выпуске
+                await bg(_handedit, "clean", repo.path, m["id"], str(target))
+            else:
+                shutil.copy2(path, target)
         if b.get("reveal_only"):
             await bg(cadapps.reveal, target)
             return {"ok": True, "path": str(target), "app": None}
@@ -929,6 +951,82 @@ def create_app(cfg: Config | None = None) -> Starlette:
             cfg.data["default_app"] = app_id
             cfg.save()
         return {"ok": True, "path": str(target), "app": used}
+
+    # ------------------------------------------- правки детали человеком ----
+    def part_dir(request: Request) -> tuple[Repo, Path]:
+        repo = L.repo(request.path_params["pid"])
+        d = repo.path / "parts" / request.path_params["part"]
+        if not re.fullmatch(r"[A-Za-z0-9-]+", request.path_params["part"]) or not (d / "part.py").is_file():
+            raise ApiError("Нет такой детали", 404)
+        if repo.status()["merging"]:
+            raise ApiError("Идёт слияние веток: сначала завершите или отмените его")
+        return repo, d
+
+    def save_part(repo: Repo, message: str, paths: list[str]) -> str:
+        changed = [f["path"] for f in repo.status()["files"] if f["path"] in paths]
+        return repo.save(message, changed, L.author())
+
+    @api
+    async def part_params(request: Request):
+        """Числовые параметры из part.py; POST {values} — подставить, проверить сборкой и сохранить версию."""
+        from .. import params
+        from ..project import ProjectError
+        repo, d = part_dir(request)
+        script = d / "part.py"
+        old = script.read_text("utf-8")
+        edited = (d / "edited.step").exists()
+        try:
+            if request.method == "GET":
+                return {"params": params.read(old), "cad_edit": edited}
+            if edited:
+                raise ApiError("Деталь поправлена в CAD, и правка ещё не в коде: параметры пока не действуют")
+            new = params.write(old, (await body(request)).get("values") or {})
+        except ProjectError as e:
+            raise ApiError(str(e)) from None
+        if new == old:
+            raise ApiError("Ничего не изменилось")
+        rel = script.relative_to(repo.path).as_posix()
+        if any(f["path"] == rel for f in repo.status()["files"]):  # чужие несохранённые правки — своей версией
+            await bg(save_part, repo, f"Правки в файлах: {d.name}", [rel])
+        script.write_text(new, "utf-8")
+        try:
+            await bg(_handedit, "check", repo.path, d.name)
+        except ApiError as e:
+            if script.read_text("utf-8") == new:
+                script.write_text(old, "utf-8")
+            raise ApiError(f"С такими размерами деталь не строится: {e}") from None
+        sha = await bg(save_part, repo, f"{d.name}: {params.describe(old, new)}", [rel])
+        after_change(request.path_params["pid"])
+        return {"sha": sha}
+
+    @api
+    async def cad_edit(request: Request):
+        """Правленый STEP из CAD (тело запроса — сам файл) → форма детали и версия от имени человека."""
+        repo, d = part_dir(request)
+        name = _safe_name(Path(request.query_params.get("name") or "model.step").name)
+        with tempfile.TemporaryDirectory(prefix="cadv-") as tmp:
+            f = Path(tmp) / ("model" + Path(name).suffix.lower())
+            f.write_bytes(await request.body())
+            res = await bg(_handedit, "accept", repo.path, d.name, str(f), "--name", name)
+        if res.get("message"):
+            res["sha"] = await bg(save_part, repo, res["message"], res.pop("paths"))
+            res["what"] = res["message"].partition(", ")[2]
+            after_change(request.path_params["pid"])
+        return res
+
+    @api
+    async def cad_edit_reject(request: Request):
+        from .. import handedit
+        repo, d = part_dir(request)
+        names = [d / handedit.STEP, d / handedit.INFO]
+        if not names[0].exists():
+            raise ApiError("Правок из CAD нет")
+        for p in names:
+            p.unlink(missing_ok=True)
+        sha = await bg(save_part, repo, f"Правка из CAD отклонена: {d.name}",
+                       [p.relative_to(repo.path).as_posix() for p in names])
+        after_change(request.path_params["pid"])
+        return {"sha": sha}
 
     @api
     async def reveal(request: Request):
@@ -989,6 +1087,9 @@ def create_app(cfg: Config | None = None) -> Starlette:
         Route(P + "/build", build, methods=["POST"]),
         Route(P + "/build/cancel", build_cancel, methods=["POST"]),
         Route(P + "/open", open_model, methods=["POST"]),
+        Route(P + "/parts/{part}/params", part_params, methods=["GET", "POST"]),
+        Route(P + "/parts/{part}/cad-edit", cad_edit, methods=["POST"]),
+        Route(P + "/parts/{part}/cad-edit/reject", cad_edit_reject, methods=["POST"]),
         Route(P + "/reveal", reveal, methods=["POST"]),
         Mount("/static", StaticFiles(directory=str(WEB))),
         Route("/{path:path}", spa),

@@ -28,7 +28,7 @@ def _clip(obj: Any) -> str:
 
 def make_tools(root: Path) -> dict[str, Any]:
     """Функции-инструменты без зависимости от SDK — их же вызывают тесты."""
-    from . import edits, ops
+    from . import edits, handedit, ops
     from .project import Project, ProjectError
 
     def proj() -> Project:
@@ -156,22 +156,34 @@ def make_tools(root: Path) -> dict[str, Any]:
         p = pr.part(part)
         yaml_path = p.path / ("interface.yaml" if p.vendor else "part.yaml")
         code = p.script.read_text("utf-8") if p.script.exists() else None
+        note = ({"cad_edit": "человек поправил деталь в CAD, правка ещё не в коде: cad_edits(part) покажет разницу"}
+                if not p.vendor and handedit.step_path(p).exists() else {})
         return _clip({"part": p.id, "part.py": code, "yaml": yaml_path.read_text("utf-8"),
-                      "version": edits.version_of(pr.root, code) if code is not None else None})
+                      "version": edits.version_of(pr.root, code) if code is not None else None, **note})
 
     def _part_save(ref: str, make, why: str, base: str | None, whole: bool) -> str:
         from .build import BuildError, build_part
         pr = proj()
         p = pr.part(ref)
         try:
-            before = build_part(pr, p, write=False).summary if p.script.exists() else None
+            before = build_part(pr, p, write=False, source="code").summary if p.script.exists() else None
         except (BuildError, ProjectError):
             before = None
 
         def verify() -> dict[str, Any]:
-            res = build_part(pr, p, write=False)
-            return {"built": True, "geom_hash": res.geom_hash, "summary": res.summary, "interfaces": res.reads,
-                    "changed": ops.summary_change(before, res.summary)}
+            res = build_part(pr, p, write=False, source="code")
+            out = {"built": True, "geom_hash": res.geom_hash, "summary": res.summary, "interfaces": res.reads,
+                   "changed": ops.summary_change(before, res.summary)}
+            if not p.vendor and handedit.step_path(p).exists():
+                edited = build_part(pr, p, write=False)
+                if handedit.same(res.summary, edited.summary):
+                    handedit.drop(p)
+                    out["cad_edit"] = {"done": True, "note": "код дал ту же форму, что в CAD: деталь снова живёт в коде"}
+                    out["paths"] = handedit.files(pr, p)
+                else:
+                    out["cad_edit"] = {"done": False, "left": handedit.difference(res.shape, edited.shape),
+                                       "note": "форма ещё не как в CAD, в сборке остаётся правленый STEP"}
+            return out
         return _clip({"part": p.id, **edits.write_source(pr, p.script, make, verify, why, base, whole)})
 
     def part_write(part: str, code: str, why: str = "", base: str | None = None) -> str:
@@ -186,6 +198,34 @@ def make_tools(root: Path) -> dict[str, Any]:
         в файле один раз. Собирает, показывает, что изменилось в геометрии (changed), и сохраняет версию.
         why — зачем, словами человека: это описание версии."""
         return _part_save(part, lambda old: edits.apply_edits(old, changes), why, None, False)
+
+    def cad_accept(part: str, file: str) -> str:
+        """ИЗМЕНЯЕТ репозиторий: человек поправил деталь в Fusion, SolidWorks или КОМПАС и дал файл STEP (file — путь).
+        Новая форма сразу действует в сборке, версия сохраняется от имени человека. Дальше перенесите правку
+        в код через part_edit по полю diff."""
+        res = edits.from_cad(proj(), part, Path(file).expanduser())
+        if res["changed"] and res.get("diff"):
+            res["next"] = "перенесите разницу в part.py (part_edit), параметрами, а не голыми числами, где это уместно"
+        return _clip(res)
+
+    def cad_edits(part: str | None = None) -> str:
+        """Правки человека из CAD, которых ещё нет в коде. Без part — список деталей; с part — чем форма отличается
+        от кода: отверстия, габарит, где добавлен (material_added) и срезан (material_removed) материал, мм.
+        Перенос закончен, когда part_edit ответит cad_edit.done = true."""
+        pr = proj()
+        if part is None:
+            return _clip([{"part": i, "name": pr.part(i).name, "file": handedit.info(pr.part(i)).get("file")}
+                          for i in handedit.pending(pr)])
+        return _clip(handedit.status(pr, pr.part(part)))
+
+    def cad_reject(part: str) -> str:
+        """ИЗМЕНЯЕТ репозиторий: отказаться от правки из CAD, деталь снова как в коде. Только если человек так решил;
+        правка остаётся в истории."""
+        p = proj().part(part)
+        if p.vendor or not handedit.step_path(p).exists():
+            raise ProjectError(f"{p.id}: правок из CAD нет")
+        handedit.drop(p)
+        return _clip({"part": p.id, "dropped": True})
 
     def undo() -> str:
         """ИЗМЕНЯЕТ репозиторий: отменить последнюю правку Claude новой версией. Повторный вызов отменяет предыдущую.
@@ -287,14 +327,15 @@ def make_tools(root: Path) -> dict[str, Any]:
     tools = {f.__name__: f for f in (
         parts_list, part_history, part_source, part_diff, stale_check, where_used, bom, check, joints,
         project_init, part_new, vendor_new, part_write, part_edit,
-        assembly_source, assembly_write, assembly_edit, undo, release, release_all, measure, mark,
+        assembly_source, assembly_write, assembly_edit, cad_accept, cad_edits, cad_reject, undo, release, release_all, measure, mark,
         branch_create, branch_merge, assembly_export, team_status, version_save, team_sync, branches_list,
         branch_switch, history, version_restore, part_link)}
 
     # Остальные изменяющие инструменты тоже оставляют версию с меткой LLM. {0} — первый аргумент.
     messages = {"project_init": "Проект {0} создан", "part_new": "Новая деталь: {name}", "vendor_new": "Покупная {0}",
                 "measure": "Размер {0} = {value}", "mark": "Экземпляры {0}.{rev}", "release": None, "release_all": None,
-                "branch_create": None, "version_restore": None}
+                "branch_create": None, "version_restore": None,
+                "cad_reject": "Правка из CAD отклонена: {0}"}
 
     def versioned(fn, message: str | None):
         sig = inspect.signature(fn)

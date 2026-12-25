@@ -6,7 +6,7 @@
 // здесь же: детали раскрашиваются по состоянию (изменена, смещена, новая, снята).
 import { h, icon, agentChip, api, clear, short, ago, shortName, popover, closePopovers, contextAt, nplural } from './core.js';
 import { viewer3d, loadObject } from './viewer.js';
-import { modelUrl, openButton, view3d, KIND_LABEL } from './commit.js';
+import { modelUrl, openButton, view3d, cadEditChip, KIND_LABEL } from './commit.js';
 
 const ST = {
   changed: { label: 'изменена', color: 0xf2a516 },
@@ -308,6 +308,10 @@ export function workbench(ctx, opts = {}) {
     if (iso) v.api.setGhost(null);
   }
 
+  // деталь поправили из меню (размеры, STEP из CAD): показать новую версию
+  const onChanged = () => { if (el.isConnected) setBranch(st.branch); else window.removeEventListener('cadv-changed', onChanged); };
+  window.addEventListener('cadv-changed', onChanged);
+
   // ------------------------------------------------------ дерево ----
   const open = new Set();
   function rowStatus(item) {
@@ -485,7 +489,7 @@ export function workbench(ctx, opts = {}) {
       row.number ? h('b.mono', row.number + (row.rev ? '.' + row.rev : '')) : null, ' ', h('b', row.name),
       it.place ? h('span.muted', ` [${it.place}]`) : row.insts.length > 1 ? h('span.muted', ` ×${row.insts.length}`) : null,
       h('span.muted', [m ? ` · ${KIND_LABEL[m.kind] || ''}` : '', m && m.material ? ` · ${m.material}` : '', bb ? ` · ${bb}` : '']),
-      s ? h('span.chip', s) : null,
+      s ? h('span.chip', s) : null, cadEditChip(m),
       h('div.grow'),
       h('button.btn.sm.ghost', { onclick: () => isolate(st.iso === it ? null : it) }, icon('target', 14), st.iso === it ? 'Показать всё' : 'Изолировать'),
       h('button.btn.sm.ghost', { onclick: () => toggleHide(it) }, icon('eye', 14), hiddenAll(it) ? 'Показать' : 'Скрыть'),

@@ -30,6 +30,7 @@ class BuildResult:
     geom_hash: str | None
     script_hash: str | None
     reads: dict[str, Any] = field(default_factory=dict)
+    edited: bool = False  # геометрия из CAD (edited.step), в код ещё не перенесена
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -68,7 +69,9 @@ def run_script(project: Project, script: Path) -> tuple[dict[str, Any], dict[str
     return ns, dict(resolver.reads)
 
 
-def build_part(project: Project, part: Part, write: bool = True) -> BuildResult:
+def build_part(project: Project, part: Part, write: bool = True, source: str = "auto") -> BuildResult:
+    """Геометрия детали. Если человек правил её в CAD и правка ещё не в коде (handedit), берётся правленый STEP;
+    source="code" — всегда из part.py."""
     if part.vendor:
         # Покупная: STEP продавца, а если его нет — упрощённая модель part.py из интерфейсов
         # (для сборки и проверки пересечений хватает габаритов; в git не тянуть мегабайты STEP).
@@ -83,6 +86,17 @@ def build_part(project: Project, part: Part, write: bool = True) -> BuildResult:
         return BuildResult(part, None, None, None, None, {})
     if not part.script.exists():
         raise BuildError(f"Нет {part.script}")
+    edited = part.path / "edited.step"
+    if source == "auto" and edited.exists():
+        try:
+            reads = run_script(project, part.script)[1]  # от каких размеров деталь зависит
+        except (BuildError, ProjectError):
+            reads = {}
+        try:
+            shape = import_step(str(edited))
+        except Exception as e:  # noqa: BLE001
+            raise BuildError(f"{edited.relative_to(project.root)}: STEP не читается: {e}") from e
+        return _part_result(project, part, shape, reads, write, edited=True)
     ns, reads = run_script(project, part.script)
     if "build" in ns and callable(ns["build"]) and "part" not in ns:
         obj = ns["build"]()
@@ -90,10 +104,14 @@ def build_part(project: Project, part: Part, write: bool = True) -> BuildResult:
         obj = ns["part"]
     else:
         raise BuildError(f"{part.script}: определите переменную part или функцию build()")
-    shape = _to_shape(obj, str(part.script.relative_to(project.root)))
+    return _part_result(project, part, _to_shape(obj, str(part.script.relative_to(project.root))), reads, write)
+
+
+def _part_result(project: Project, part: Part, shape: Shape, reads: dict[str, Any], write: bool,
+                 edited: bool = False) -> BuildResult:
     summary = geometry_summary(shape)
     res = BuildResult(part, shape, summary, summary_hash(summary, part.hash_extra()),
-                      file_hash(part.script), reads)
+                      file_hash(part.script), reads, edited)
     if write:
         out = project.root / "build" / part.id
         out.mkdir(parents=True, exist_ok=True)

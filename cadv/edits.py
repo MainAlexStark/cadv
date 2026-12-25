@@ -64,6 +64,22 @@ def by_agent(root: Path, message: str | None = None) -> Iterator[None]:
         AGENT.reset(token)
 
 
+def from_cad(project: Project, ref: str, path: Path) -> dict[str, Any]:
+    """Принять STEP, который человек правил в CAD, и сохранить версией от его имени."""
+    from . import handedit
+    save_manual(project.root)
+    res = handedit.accept(project, project.part(ref), path)
+    repo = _repo(project.root)
+    message, paths = res.pop("message", None), res.pop("paths", [])
+    if repo is not None and message:
+        res["sha"] = repo.save(message, _touched(repo, paths))[:8]
+    return res
+
+
+def _touched(repo: Repo, paths: list[str]) -> list[str]:
+    return [f["path"] for f in repo.status()["files"] if f["path"] in paths]
+
+
 # ------------------------------------------------------- правка текста ----
 
 def version_of(root: Path, text: str) -> str | None:
@@ -114,7 +130,8 @@ def write_source(project: Project, path: Path, make: Callable[[str], str], check
     """Записать новый текст скрипта: слить с чужими правками, собрать, сохранить версией.
 
     make(текущий текст) → новый; whole — текст переписан целиком, тогда нужен base (метка прочитанного),
-    если файл после LLM менял человек. check() собирает результат; при его ошибке файл остаётся прежним."""
+    если файл после LLM менял человек. check() собирает результат; при его ошибке файл остаётся прежним.
+    В ответе check() поле paths — другие изменённые файлы, которые войдут в ту же версию."""
     root = project.root
     rel = path.relative_to(root).as_posix()
     repo = _repo(root)
@@ -154,8 +171,11 @@ def write_source(project: Project, path: Path, make: Callable[[str], str], check
         out: dict[str, Any] = {"written": True, "version": version_of(root, new)}
         if merged:
             out["merged"] = "в файле были правки человека, они сохранены"
-        if repo is not None and any(f["path"] == rel for f in repo.status()["files"]):
-            out["sha"] = repo.save(why.strip() or f"Правка {_names([rel])}", [rel])[:8]
+        paths = [rel, *result.pop("paths", [])]
+        if repo is not None:
+            paths = _touched(repo, paths)
+            if paths:
+                out["sha"] = repo.save(why.strip() or f"Правка {_names([rel])}", paths)[:8]
         return {**out, **result}
 
 

@@ -158,7 +158,8 @@ def _discover_cadv(root: Path, proj: dict[str, Any]) -> list[dict[str, Any]]:
             res.append({"id": d.name, "name": meta.get("name") or d.name, "kind": "part", "number": d.name,
                         "source": f"parts/{d.name}/part.py", "deps": [f"parts/{d.name}/", f"releases/{d.name}/", "project.yaml", "vendor/"],
                         "group": nodes.get(node) or "Детали", "node": node, "tech": meta.get("tech"),
-                        "material": meta.get("material")})
+                        "material": meta.get("material"),
+                        **({"cad_edit": True} if (d / "edited.step").exists() else {})})
     vend = root / "vendor"
     if vend.is_dir():
         for d in sorted(vend.iterdir()):

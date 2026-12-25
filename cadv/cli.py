@@ -88,6 +88,23 @@ def cmd_build(a, p):
             print(f"{res.part.id}  хэш {res.geom_hash}  объём {res.summary['volume']} мм³  интерфейсы: {deps}")
 
 
+def cmd_from_cad(a, p):
+    from . import edits, handedit
+    if not a.part:
+        for pid in handedit.pending(p):
+            print(f"{pid}  {p.part(pid).name}: правка из CAD ещё не в коде")
+        return
+    if not a.file:
+        return _print_json(handedit.status(p, p.part(a.part)))
+    res = edits.from_cad(p, a.part, Path(a.file))
+    if a.json:
+        return _print_json(res)
+    if not res["changed"]:
+        print(f"{res['part']}: {res['note']}")
+        return
+    print(f"{res['part']}: правка принята" + (f", версия {res['sha']}" if res.get("sha") else ""))
+
+
 def cmd_status(a, p):
     from .ops import STATE_RU, status
     st = status(p, build=not a.no_build)
@@ -329,6 +346,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("check", help="пересечения в крайних положениях, интерфейсы, видимость маркировки")
     s.add_argument("assembly", nargs="?")
     s.set_defaults(fn=cmd_check)
+
+    s = sub.add_parser("from-cad", help="принять деталь, поправленную в CAD: cadv from-cad FRZ-Z-01 плита.step")
+    s.add_argument("part", nargs="?", help="без номера — детали, правки которых ещё не в коде")
+    s.add_argument("file", nargs="?", help="без файла — что осталось перенести")
+    s.set_defaults(fn=cmd_from_cad)
 
     s = sub.add_parser("joints", help="крепёж: соединения, ошибки, готовые строки для сборки")
     s.add_argument("assembly", nargs="?")
