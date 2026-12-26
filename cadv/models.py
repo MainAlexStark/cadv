@@ -223,9 +223,9 @@ def _import_file(path: Path):
         from build123d import import_brep
         return import_brep(str(path))
     if ext in (".iges", ".igs"):
-        from OCP.IGESControl import IGESControl_Reader
         from build123d import Compound
-        r = IGESControl_Reader()
+        from .occ import occ
+        r = occ("IGESControl").IGESControl_Reader()
         r.ReadFile(str(path))
         r.TransferRoots()
         return Compound(r.OneShape())
@@ -310,14 +310,12 @@ def _write(shape, out: Path, fmt: str) -> Path:
         export_brep(shape, str(p))
     elif fmt == "iges":
         p = out / "model.iges"
-        from OCP.IFSelect import IFSelect_RetDone
-        from OCP.IGESControl import IGESControl_Writer
-        w = IGESControl_Writer("MM", 1)
+        from .occ import occ
+        w = occ("IGESControl").IGESControl_Writer("MM", 1)
         w.AddShape(shape.wrapped)
         w.ComputeModel()
         if not w.Write(str(p)):
             raise RuntimeError("IGES не записан")
-        del IFSelect_RetDone
     else:
         raise ValueError(f"формат {fmt}")
     return p

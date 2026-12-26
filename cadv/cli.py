@@ -105,6 +105,23 @@ def cmd_from_cad(a, p):
     print(f"{res['part']}: правка принята" + (f", версия {res['sha']}" if res.get("sha") else ""))
 
 
+def cmd_view(a, p):
+    from .render import picture
+    pic = picture(p, a.target, a.views.split(",") if a.views else None, a.highlight, section=a.section)
+    out = Path(a.output or f"{a.target.replace('@', '-')}.png")
+    out.write_bytes(pic.png)
+    print(f"{out}\n{pic.text}")
+
+
+def cmd_review(a, p):
+    from .review import review
+    res = review(p, a.target)
+    if a.json:
+        return _print_json(res)
+    print("\n".join(f"• {x}" for x in res["findings"]) or "Замечаний нет")
+    print("\nПроверьте сами:\n" + "\n".join(f"  {x}" for x in res["ask_yourself"]))
+
+
 def cmd_status(a, p):
     from .ops import STATE_RU, status
     st = status(p, build=not a.no_build)
@@ -346,6 +363,18 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("check", help="пересечения в крайних положениях, интерфейсы, видимость маркировки")
     s.add_argument("assembly", nargs="?")
     s.set_defaults(fn=cmd_check)
+
+    s = sub.add_parser("view", help="картинка детали или сборки: cadv view axis_z --section y=0")
+    s.add_argument("target")
+    s.add_argument("--views", help="через запятую: iso,front,top,right,back,left,bottom,iso_back,iso_below")
+    s.add_argument("--highlight", action="append", help="выделить деталь (можно несколько раз)")
+    s.add_argument("--section", help="разрез плоскостью: x=12.5")
+    s.add_argument("-o", "--output", help="файл PNG")
+    s.set_defaults(fn=cmd_view)
+
+    s = sub.add_parser("review", help="чек-лист конструктора для детали или сборки")
+    s.add_argument("target")
+    s.set_defaults(fn=cmd_review)
 
     s = sub.add_parser("from-cad", help="принять деталь, поправленную в CAD: cadv from-cad FRZ-Z-01 плита.step")
     s.add_argument("part", nargs="?", help="без номера — детали, правки которых ещё не в коде")

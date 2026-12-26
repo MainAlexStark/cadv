@@ -41,8 +41,8 @@ def _radius(f) -> float | None:
     r = f.radius
     if r is None:
         try:
-            from OCP.BRepAdaptor import BRepAdaptor_Surface
-            r = BRepAdaptor_Surface(f.wrapped).Cylinder().Radius()
+            from .occ import occ
+            r = occ("BRepAdaptor").BRepAdaptor_Surface(f.wrapped).Cylinder().Radius()
         except Exception:  # noqa: BLE001
             return None
     return float(r)

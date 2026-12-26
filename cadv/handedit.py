@@ -156,7 +156,7 @@ def _without_number(project: Project, part: Part, shape):
     """Убрать выгравированный номер, если правили STEP выпуска: в геометрию детали номер не входит."""
     from build123d import Box, Pos, extrude
 
-    from .marking import DEFAULTS, LASER_VIEW_DEPTH, marking_sketch, placement_from_json, resolve_font, stroke_width
+    from .marking import DEFAULTS, LASER_VIEW_DEPTH, marking_sketch, placement_from_json, released_font, stroke_width
     rev = project.latest(part.id)
     mk = (rev.manifest.get("marking") or {}) if rev else {}
     cfg = {k: v for k, v in (part.marking or {}).items() if k != "chosen"}
@@ -166,7 +166,7 @@ def _without_number(project: Project, part: Part, shape):
         pl = placement_from_json(mk, part.tech, cfg)
         laser = part.tech == "laser"
         depth = LASER_VIEW_DEPTH if laser else float(cfg.get("depth", DEFAULTS[part.tech]["depth"]))
-        font = resolve_font(part.tech, cfg)
+        font = released_font(rev.manifest, part.tech, cfg)
         sk = marking_sketch(pl, font) if laser else marking_sketch(pl, font, stroke_width(part.tech, cfg))
         letters = extrude(sk, amount=-depth)
 
